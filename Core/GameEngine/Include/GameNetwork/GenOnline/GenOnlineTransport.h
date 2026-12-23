@@ -9,7 +9,9 @@
 #include <steam/isteamnetworkingmessages.h>
 #endif
 
+#if defined(_WIN32)
 #pragma comment(lib, "Secur32.lib")
+#endif
 
 class PlayerConnection;
 
