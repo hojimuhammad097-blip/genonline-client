@@ -58,6 +58,10 @@ FetchContent_Declare(
 
 FetchContent_MakeAvailable(bgfx_cmake)
 
+if(ANDROID AND TARGET bgfx)
+    target_link_libraries(bgfx PUBLIC EGL GLESv2 android)
+endif()
+
 # Patches applied at configure time with git apply, and skipped when already applied.
 # bgfx-metal-uniform-buffer.patch bounds-checks writes into the fixed Metal per-frame uniform buffer.
 # bgfx-stencil-write-mask.patch adds a stencil write mask, which the building occlusion pass needs.
