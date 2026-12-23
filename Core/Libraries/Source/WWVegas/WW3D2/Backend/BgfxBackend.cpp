@@ -55,6 +55,10 @@
 #include "WWDebug/wwdebug.h"
 #include "WWMath/wwmath.h"
 
+#if defined(ANDROID)
+extern "C" void GenOnlineAndroidDiag(const char *fmt, ...);
+#endif
+
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -4539,6 +4543,9 @@ static void SetEngineViewClearColor(uint32_t rgba)
 
 void BgfxBackend::Initialize(void * hwnd, int /*width*/, int /*height*/)
 {
+#if defined(ANDROID)
+    GenOnlineAndroidDiag("BgfxBackend::Initialize hwnd=%p", hwnd);
+#endif
 #if defined(__APPLE__)
     if (GgcFlags::Enabled(GgcFlag_Trace))
     {
@@ -4605,6 +4612,10 @@ void BgfxBackend::Initialize(void * hwnd, int /*width*/, int /*height*/)
     }
 #endif
     bgfx::setPlatformData(pd);
+#if defined(ANDROID)
+    GenOnlineAndroidDiag("bgfx platform ndt=%p nwh=%p size=%dx%d renderer=%d",
+        pd.ndt, pd.nwh, g_device.width, g_device.height, static_cast<int>(GetConfiguredRendererType()));
+#endif
 
     bgfx::Init initArgs;
     initArgs.type = GetConfiguredRendererType();
@@ -4676,7 +4687,11 @@ void BgfxBackend::Initialize(void * hwnd, int /*width*/, int /*height*/)
     }
 #endif
 
-    if (!bgfx::init(initArgs))
+    const bool bgfxInitialized = bgfx::init(initArgs);
+#if defined(ANDROID)
+    GenOnlineAndroidDiag("bgfx::init ok=%d", bgfxInitialized ? 1 : 0);
+#endif
+    if (!bgfxInitialized)
     {
         WWDEBUG_SAY(("[BgfxBackend] bgfx::init FAILED. Backend will remain dormant."));
         g_device.window = nullptr;

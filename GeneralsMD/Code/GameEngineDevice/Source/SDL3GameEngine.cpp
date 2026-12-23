@@ -77,6 +77,10 @@ extern Mouse *TheMouse;
 extern Keyboard *TheKeyboard;
 
 #if defined(__ANDROID__)
+extern "C" void GenOnlineAndroidDiag(const char *fmt, ...);
+#endif
+
+#if defined(__ANDROID__)
 static std::atomic<bool> s_androidBackgrounded{false};
 
 // GenOnline @feature arcticdolphin 23/12/2026 Android tears down the native surface in the background and reports it through events outside the poll loop.
@@ -144,9 +148,13 @@ void SDL3GameEngine::init()
 {
 	m_sdlWindow = TheSDL3Window;
 #if defined(__ANDROID__)
+	GenOnlineAndroidDiag("SDL3GameEngine::init enter window=%p", m_sdlWindow);
 	SDL_AddEventWatch(androidLifecycleWatcher, nullptr);
 #endif
 	GameEngine::init();
+#if defined(__ANDROID__)
+	GenOnlineAndroidDiag("SDL3GameEngine::init returned");
+#endif
 }
 
 void SDL3GameEngine::reset()
@@ -158,6 +166,12 @@ void SDL3GameEngine::update()
 {
 	pollSDL3Events();
 #if defined(__ANDROID__)
+	static bool s_loggedFirstUpdate = false;
+	if (!s_loggedFirstUpdate)
+	{
+		s_loggedFirstUpdate = true;
+		GenOnlineAndroidDiag("SDL3GameEngine::update first backgrounded=%d", s_androidBackgrounded.load() ? 1 : 0);
+	}
 	if (s_androidBackgrounded.load())
 	{
 		SDL_Delay(50);

@@ -31,6 +31,8 @@ public class SetupActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        DiagnosticLog.installUncaughtHandler();
+        DiagnosticLog.log("SetupActivity.onCreate");
 
         int pad = dp(24);
         ScrollView scroll = new ScrollView(this);
@@ -116,6 +118,7 @@ public class SetupActivity extends Activity {
     }
 
     private void beginPick(String mode) {
+        DiagnosticLog.log("beginPick mode=" + mode + " access=" + GameFolder.hasStorageAccess(this));
         pendingMode = mode;
         if (!GameFolder.hasStorageAccess(this)) {
             awaitingStorage = true;
@@ -180,6 +183,7 @@ public class SetupActivity extends Activity {
         if (path == null) {
             return;
         }
+        DiagnosticLog.log("folder result request=" + requestCode + " result=" + resultCode + " path=" + path);
         if (requestCode == REQUEST_PICK_BASE) {
             GameFolder.saveBasePath(this, path);
         } else if (requestCode == REQUEST_PICK_GAME) {
@@ -189,14 +193,17 @@ public class SetupActivity extends Activity {
     }
 
     private void startGame() {
+        DiagnosticLog.log("startGame ready=" + GameFolder.isReady(this));
         if (!GameFolder.isReady(this)) {
             Toast.makeText(this, "Select a valid game folder first", Toast.LENGTH_LONG).show();
             return;
         }
         if (!GameFolder.writeMarkers(this)) {
+            DiagnosticLog.log("writeMarkers failed");
             Toast.makeText(this, "Could not save the game folder", Toast.LENGTH_LONG).show();
             return;
         }
+        DiagnosticLog.log("starting GameActivity");
         startActivity(new Intent(this, GameActivity.class));
     }
 
@@ -221,6 +228,8 @@ public class SetupActivity extends Activity {
         paths.setText(text.toString());
         playButton.setEnabled(ready);
         playButton.setAlpha(ready ? 1f : 0.45f);
+        DiagnosticLog.log("refresh game=" + game + " base=" + base + " ready=" + ready
+                + " access=" + GameFolder.hasStorageAccess(this));
     }
 
     private int dp(int value) {

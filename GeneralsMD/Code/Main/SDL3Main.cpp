@@ -22,11 +22,13 @@
 #include <SDL3/SDL_main.h>
 #include <unistd.h>
 #endif
+#include <cstdarg>
 #if defined(__APPLE__)
 #include <SDL3/SDL_metal.h>
 #endif
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <string>
 
 // TheSuperHackers @info bobtista 30/04/2026 Release builds strip
@@ -139,6 +141,25 @@ void *TheSDL3MetalLayer = NULL;
 
 extern Int GameMain();
 
+#if defined(__ANDROID__)
+// GenOnline @feature arcticdolphin 23/12/2026 Record native startup stages where the Java logcat reader cannot reach them.
+extern "C" void GenOnlineAndroidDiag(const char *fmt, ...)
+{
+	char message[2048];
+	va_list args;
+	va_start(args, fmt);
+	vsnprintf(message, sizeof(message), fmt, args);
+	va_end(args);
+
+	FILE *file = std::fopen("/storage/emulated/0/Download/generals-online-diagnostic.log", "a");
+	if (file != nullptr)
+	{
+		std::fprintf(file, "%ld N %s\n", static_cast<long>(std::time(nullptr)), message);
+		std::fclose(file);
+	}
+}
+#endif
+
 #if defined(_WIN32)
 static CriticalSection critSec1, critSec2, critSec3, critSec4;
 
@@ -197,6 +218,9 @@ int main(int argc, char **argv)
 	GgcFlags::DumpTableIfRequested();
 
 	GGC_TRACE("main entered argc=%d", argc);
+#if defined(__ANDROID__)
+	GenOnlineAndroidDiag("main entered argc=%d", argc);
+#endif
 
 #if defined(GENONLINE_WEB_BROWSER)
 	// GenOnline @feature bobtista 17/12/2026 The browser game reads its files from the storage the page imported them into.
@@ -299,6 +323,13 @@ int main(int argc, char **argv)
 		{
 			setenv("DXVK_STATE_CACHE_PATH", cachePath, 0);
 		}
+
+		char cwd[1024] = {0};
+		getcwd(cwd, sizeof(cwd));
+		GenOnlineAndroidDiag("env home=%s cwd=%s internal=%s external=%s cache=%s chdir=%d base=%s",
+			internalPath != nullptr ? internalPath : "(null)", cwd,
+			externalPath != nullptr ? externalPath : "(null)", cachePath != nullptr ? cachePath : "(null)",
+			didChdir ? 1 : 0, getenv("CNC_GENERALS_PATH") != nullptr ? getenv("CNC_GENERALS_PATH") : "(null)");
 	}
 #endif
 
@@ -387,8 +418,13 @@ int main(int argc, char **argv)
 // GenOnline @feature arcticdolphin 23/12/2026 Let single touch drive the mouse until native touch controls are ported.
 #if defined(__ANDROID__)
 	SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
+	GenOnlineAndroidDiag("calling SDL_Init");
 #endif
-	if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS))
+	const bool sdlInitialized = SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS);
+#if defined(__ANDROID__)
+	GenOnlineAndroidDiag("SDL_Init ok=%d err=%s", sdlInitialized ? 1 : 0, SDL_GetError());
+#endif
+	if (!sdlInitialized)
 	{
 		SDL_Log("SDL_Init failed: %s", SDL_GetError());
 		return 1;
@@ -464,6 +500,10 @@ int main(int argc, char **argv)
 #endif
 	GGC_TRACE("calling SDL_CreateWindow");
 	TheSDL3Window = SDL_CreateWindow(kWindowTitle, windowW, windowH, windowFlags);
+#if defined(__ANDROID__)
+	GenOnlineAndroidDiag("SDL_CreateWindow size=%dx%d flags=0x%x window=%p err=%s",
+		windowW, windowH, static_cast<unsigned>(windowFlags), TheSDL3Window, SDL_GetError());
+#endif
 	if (TheSDL3Window == NULL)
 	{
 		SDL_Log("SDL_CreateWindow failed: %s", SDL_GetError());
@@ -479,6 +519,9 @@ int main(int argc, char **argv)
 	}
 #endif
 	GGC_TRACE("SDL_CreateWindow OK window=%p", (void*)TheSDL3Window);
+#if defined(__ANDROID__)
+	GenOnlineAndroidDiag("SDL_CreateWindow ready err=%s", SDL_GetError());
+#endif
 
 	// TheSuperHackers @feature bobtista 08/06/2026 Enforce a minimum content size so a drag
 	// cannot shrink the window below what the fixed-resolution UI can lay out. SDL_SetWindowAspectRatio
@@ -590,15 +633,27 @@ int main(int argc, char **argv)
 	// second client instance. Multi-instance builds and command-line flags claim
 	// a free instance slot inside initialize() instead of failing.
 	Int result = 0;
+#if defined(__ANDROID__)
+	GenOnlineAndroidDiag("ClientInstance.initialize");
+#endif
 	if (rts::ClientInstance::initialize())
 	{
 		GGC_TRACE("calling GameMain");
+#if defined(__ANDROID__)
+		GenOnlineAndroidDiag("calling GameMain");
+#endif
 		result = GameMain();
 		GGC_TRACE("GameMain returned result=%d", result);
+#if defined(__ANDROID__)
+		GenOnlineAndroidDiag("GameMain returned result=%d", result);
+#endif
 	}
 	else
 	{
 		DEBUG_LOG(("Generals is already running...Bail!"));
+#if defined(__ANDROID__)
+		GenOnlineAndroidDiag("ClientInstance.initialize failed");
+#endif
 	}
 
 #if defined(__APPLE__)
@@ -632,6 +687,9 @@ int main(int argc, char **argv)
 	TheMemoryPoolCriticalSection = NULL;
 #endif
 
+#if defined(__ANDROID__)
+	GenOnlineAndroidDiag("main exit result=%d", result);
+#endif
 	return result;
 }
 
