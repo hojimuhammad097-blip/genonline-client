@@ -48,6 +48,7 @@
 #include "Common/GameEngine.h"
 #include "Common/GameMemory.h"
 #include "Common/GlobalData.h"
+#include "Common/WorkingDirectory.h"
 #include "Common/version.h"
 #include "GameClient/ClientInstance.h"
 #include "WWLib/GgcRuntimeFlags.h"
@@ -330,13 +331,19 @@ int main(int argc, char **argv)
 
 		char cwd[1024] = {0};
 		getcwd(cwd, sizeof(cwd));
-		GenOnlineAndroidDiag("env home=%s external=%s cache=%s chdir=%d base=%s cwd=%s",
+		// GenOnline @bugfix arcticdolphin 24/12/2026 Mark the selected game folder as the working directory so startup does not reject it.
+		if (didChdir)
+		{
+			rts::WorkingDirectory::setCustomWorkingDirectory(cwd);
+		}
+		GenOnlineAndroidDiag("env home=%s external=%s cache=%s chdir=%d base=%s cwd=%s wdset=%d",
 			internalPath != nullptr ? internalPath : "(null)",
 			externalPath != nullptr ? externalPath : "(null)",
 			cachePath != nullptr ? cachePath : "(null)",
 			didChdir ? 1 : 0,
 			getenv("CNC_GENERALS_PATH") != nullptr ? getenv("CNC_GENERALS_PATH") : "(null)",
-			cwd);
+			cwd,
+			rts::WorkingDirectory::hasSetWorkingDirectory() ? 1 : 0);
 	}
 #endif
 
@@ -601,7 +608,13 @@ int main(int argc, char **argv)
 		AsciiString(__TIME__), AsciiString(__DATE__));
 
 	GGC_TRACE("calling parseCommandLineForStartup cmdline='%s'", g_compatCommandLine);
+#if defined(__ANDROID__)
+	GenOnlineAndroidDiag("parseCommandLineForStartup");
+#endif
 	CommandLine::parseCommandLineForStartup();
+#if defined(__ANDROID__)
+	GenOnlineAndroidDiag("parseCommandLineForStartup ok wdset=%d", rts::WorkingDirectory::hasSetWorkingDirectory() ? 1 : 0);
+#endif
 	GGC_TRACE("parseCommandLineForStartup OK headless=%d",
 	          (TheGlobalData != NULL && TheGlobalData->m_headless) ? 1 : 0);
 
@@ -621,6 +634,9 @@ int main(int argc, char **argv)
 #endif
 
 #if defined(GENONLINE)
+#if defined(__ANDROID__)
+	GenOnlineAndroidDiag("AttemptLoadSteam");
+#endif
 	GenOnlineServicesManager::AttemptLoadSteam();
 #endif
 
