@@ -20,7 +20,9 @@
 #include "Common/ArchiveFileSystem.h"
 #include "../json.hpp"
 
+#if defined(_WIN32)
 #pragma comment(lib, "Crypt32.lib")
+#endif
 
 #include <curl/curl.h>
 #include "GameClient/ClientInstance.h"
