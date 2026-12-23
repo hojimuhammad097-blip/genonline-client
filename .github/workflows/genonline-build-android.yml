@@ -189,7 +189,7 @@ jobs:
           main="build/$PRESET/GeneralsMD/Code/Main/libmain.so"
           sdl="build/$PRESET/GeneralsMD/Code/Main/libSDL3.so"
           cxx="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
-          strip_tool="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -name llvm-strip -type f | head -1)"
+          strip_tool="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -name llvm-strip -type f -print -quit)"
           jni="android/app/src/main/jniLibs/arm64-v8a"
           java_sdl="android/app/src/main/java-sdl/org/libsdl/app"
           test -n "$strip_tool"
@@ -199,7 +199,7 @@ jobs:
           "$strip_tool" --strip-debug "$jni/libmain.so"
           cp "$sdl" "$jni/libSDL3.so"
           cp "$cxx" "$jni/libc++_shared.so"
-          sdl_java_src="$(find "build/$PRESET" -type d -path '*/sdl3-src/android-project/app/src/main/java/org/libsdl/app' | head -1)"
+          sdl_java_src="$(find "build/$PRESET" -type d -path '*/sdl3-src/android-project/app/src/main/java/org/libsdl/app' -print -quit)"
           test -n "$sdl_java_src"
           cp "$sdl_java_src"/*.java "$java_sdl/"
           find "$jni" -maxdepth 1 -type f -printf '%f %s bytes\n' | sort
