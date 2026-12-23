@@ -93,10 +93,18 @@ endforeach()
 if(CMAKE_CROSSCOMPILING)
     include(ExternalProject)
     set(_ggc_host_shaderc "${CMAKE_BINARY_DIR}/host-shaderc/cmake/bgfx/shaderc${CMAKE_HOST_EXECUTABLE_SUFFIX}")
+    set(_ggc_host_cmake_args "")
+    if(CMAKE_C_COMPILER_LAUNCHER)
+        list(APPEND _ggc_host_cmake_args "-DCMAKE_C_COMPILER_LAUNCHER=${CMAKE_C_COMPILER_LAUNCHER}")
+    endif()
+    if(CMAKE_CXX_COMPILER_LAUNCHER)
+        list(APPEND _ggc_host_cmake_args "-DCMAKE_CXX_COMPILER_LAUNCHER=${CMAKE_CXX_COMPILER_LAUNCHER}")
+    endif()
     ExternalProject_Add(ggc_host_shaderc
         SOURCE_DIR "${bgfx_cmake_SOURCE_DIR}"
         BINARY_DIR "${CMAKE_BINARY_DIR}/host-shaderc"
         CMAKE_ARGS
+            ${_ggc_host_cmake_args}
             -DCMAKE_BUILD_TYPE=Release
             -DBGFX_BUILD_TOOLS=ON
             -DBGFX_BUILD_TOOLS_SHADER=ON
