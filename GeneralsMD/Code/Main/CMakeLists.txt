@@ -1,4 +1,9 @@
-add_executable(z_generals WIN32)
+# GenOnline @feature arcticdolphin 23/12/2026 Android loads the game as libmain.so through SDLActivity.
+if(ANDROID)
+    add_library(z_generals SHARED)
+else()
+    add_executable(z_generals WIN32)
+endif()
 include(${CMAKE_SOURCE_DIR}/GenOnline/cmake/zerohour-main.cmake)
 
 # RTS.RC is compiled only with MSVC, see below. Other compilers get the generated FileInfo.rc on its own.

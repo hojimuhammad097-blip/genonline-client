@@ -72,8 +72,8 @@ add_feature_info(ModernMedia RTS_BUILD_OPTION_MODERN_MEDIA "Building OpenAL audi
 add_feature_info(LegacyMedia RTS_BUILD_OPTION_LEGACY_MEDIA "Building Miles audio and Bink movies")
 
 # Modern media decides the FFmpeg video block in Core/GameEngineDevice. It turns the upstream option on and leaves a value passed by the user alone otherwise.
-# The web build has no FFmpeg port yet, so it plays no movies.
-if(RTS_BUILD_OPTION_MODERN_MEDIA AND NOT EMSCRIPTEN)
+# The web and Android builds have no FFmpeg port yet, so they play no movies.
+if(RTS_BUILD_OPTION_MODERN_MEDIA AND NOT EMSCRIPTEN AND NOT ANDROID)
     set(RTS_BUILD_OPTION_FFMPEG ON)
 endif()
 

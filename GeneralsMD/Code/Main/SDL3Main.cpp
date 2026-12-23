@@ -16,6 +16,10 @@
 #include <windows.h>
 
 #include <SDL3/SDL.h>
+// GenOnline @feature arcticdolphin 23/12/2026 SDLActivity calls the exported SDL_main entry point.
+#if defined(__ANDROID__)
+#include <SDL3/SDL_main.h>
+#endif
 #if defined(__APPLE__)
 #include <SDL3/SDL_metal.h>
 #endif

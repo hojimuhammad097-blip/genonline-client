@@ -305,6 +305,36 @@
             }
         },
         {
+            "name": "android-arm64",
+            "inherits": "default-vcpkg",
+            "displayName": "Android ARM64 VCPKG Release (bgfx GLES, SDL3)",
+            "generator": "Ninja",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "VCPKG_TARGET_TRIPLET": "arm64-android",
+                "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "$env{ANDROID_NDK_HOME}/build/cmake/android.toolchain.cmake",
+                "VCPKG_INSTALL_OPTIONS": "--clean-buildtrees-after-build;--clean-packages-after-build",
+                "ANDROID_ABI": "arm64-v8a",
+                "ANDROID_PLATFORM": "android-28",
+                "ANDROID_STL": "c++_shared",
+                "ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES": "ON",
+                "CMAKE_SHARED_LINKER_FLAGS": "-Wl,-z,max-page-size=16384",
+                "CMAKE_MODULE_LINKER_FLAGS": "-Wl,-z,max-page-size=16384",
+                "CMAKE_EXE_LINKER_FLAGS": "-Wl,-z,max-page-size=16384",
+                "GGC_RENDER_BACKEND": "bgfx",
+                "GGC_BGFX_RENDERER": "essl",
+                "SAGE_USE_SDL3": "ON",
+                "RTS_GAMEMEMORY_ENABLE": "OFF",
+                "RTS_BUILD_OPTION_MODERN_MEDIA": "ON",
+                "RTS_BUILD_OPTION_LEGACY_MEDIA": "OFF",
+                "RTS_BUILD_OPTION_FFMPEG": "OFF",
+                "RTS_BUILD_GENERALS": "OFF",
+                "RTS_BUILD_GENERALS_TOOLS": "OFF",
+                "RTS_BUILD_ZEROHOUR_TOOLS": "OFF",
+                "RTS_BUILD_CORE_TOOLS": "OFF"
+            }
+        },
+        {
             "name": "web",
             "inherits": "default-vcpkg",
             "displayName": "Web VCPKG Release (bgfx WebGL2, SDL3)",

@@ -26,7 +26,7 @@
       "platform": "!emscripten",
       "version>=": "1.6.1#1",
       "default-features": false,
-      "features": [ "ice", "webrtc" ]
+      "features": [ "ice", { "name": "webrtc", "platform": "!android" } ]
     },
     {
       "name": "sentry-native",
@@ -46,8 +46,11 @@
       "dependencies": [ "ffmpeg" ]
     },
     "openal-audio": {
-      "description": "Trimmed static FFmpeg and OpenAL Soft for the OpenAL audio backend",
-      "dependencies": [ "ffmpeg", "openal-soft" ]
+      "description": "OpenAL Soft audio and, where vcpkg builds it, the trimmed FFmpeg video libraries",
+      "dependencies": [
+        { "name": "ffmpeg", "platform": "!android" },
+        "openal-soft"
+      ]
     },
     "tests": {
       "description": "Link ICU into the unit tests to compare it with IcuLoader",

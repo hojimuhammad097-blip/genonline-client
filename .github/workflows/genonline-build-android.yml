@@ -1,0 +1,210 @@
+name: GenOnline Android
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+    inputs:
+      preset:
+        type: choice
+        description: "CMake preset for the Android native build"
+        options:
+          - android-arm64
+        default: android-arm64
+      configure_only:
+        type: boolean
+        description: "Stop after configuring and restoring the Android dependencies"
+        default: false
+  push:
+    branches:
+      - android/v2-port
+    paths:
+      - 'Core/**'
+      - 'GeneralsMD/**'
+      - 'Dependencies/**'
+      - 'cmake/**'
+      - 'GenOnline/**'
+      - 'triplets/**'
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
+      - 'vcpkg.json'
+      - 'vcpkg-configuration.json'
+      - '.github/workflows/genonline-build-android.yml'
+
+jobs:
+  native:
+    name: native@${{ inputs.preset || 'android-arm64' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      PRESET: ${{ inputs.preset || 'android-arm64' }}
+      NDK_VERSION: "27.2.12479018"
+      CMDLINE_TOOLS_VERSION: "13114758"
+      CMDLINE_TOOLS_SHA1: "5fdcc763663eefb86a5b8879697aa6088b041e70"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          submodules: false
+
+      - name: Restore Android SDK cache
+        id: cache-android-sdk
+        uses: actions/cache/restore@v5
+        with:
+          path: /opt/android-sdk
+          key: android-sdk-${{ env.CMDLINE_TOOLS_VERSION }}-ndk${{ env.NDK_VERSION }}-p35-bt35
+
+      - name: Install Android SDK and NDK
+        if: steps.cache-android-sdk.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 -o /tmp/cmdline-tools.zip \
+            "https://dl.google.com/android/repository/commandlinetools-linux-${{ env.CMDLINE_TOOLS_VERSION }}_latest.zip"
+          echo "${{ env.CMDLINE_TOOLS_SHA1 }}  /tmp/cmdline-tools.zip" | sha1sum -c -
+          sudo mkdir -p /opt/android-sdk/cmdline-tools
+          sudo unzip -q /tmp/cmdline-tools.zip -d /opt/android-sdk/cmdline-tools
+          sudo mv /opt/android-sdk/cmdline-tools/cmdline-tools /opt/android-sdk/cmdline-tools/latest
+          sudo chown -R "$(id -u):$(id -g)" /opt/android-sdk
+          rm /tmp/cmdline-tools.zip
+          SDKMANAGER=/opt/android-sdk/cmdline-tools/latest/bin/sdkmanager
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" --install "ndk;${{ env.NDK_VERSION }}" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+
+      - name: Export Android SDK environment
+        run: |
+          set -euo pipefail
+          echo "ANDROID_HOME=/opt/android-sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=/opt/android-sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=/opt/android-sdk/ndk/${{ env.NDK_VERSION }}" >> "$GITHUB_ENV"
+          test -f "/opt/android-sdk/ndk/${{ env.NDK_VERSION }}/build/cmake/android.toolchain.cmake"
+
+      - name: Install build tools
+        run: |
+          set -euo pipefail
+          sudo rm -f /etc/apt/sources.list.d/google-chrome.list \
+                     /etc/apt/sources.list.d/microsoft-prod.list
+          sudo apt-get update -qq || sudo apt-get update -qq || true
+          sudo apt-get install -y -qq --no-install-recommends ninja-build pkg-config ccache
+          cmake --version
+          ninja --version
+          ccache --version | head -1
+
+      - name: Restore ccache
+        id: cache-ccache
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/.cache/ccache
+          key: ccache-android-${{ env.PRESET }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-android-${{ env.PRESET }}-
+
+      - name: Configure ccache
+        run: |
+          set -euo pipefail
+          ccache --set-config=max_size=4G
+          ccache --set-config=compiler_check=content
+          ccache --zero-stats
+          echo "CCACHE_DIR=$HOME/.cache/ccache" >> "$GITHUB_ENV"
+
+      - name: Restore vcpkg cache
+        id: cache-vcpkg
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            ~/vcpkg
+            ~/.cache/vcpkg/archives
+          key: vcpkg-android-${{ runner.os }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'GenOnline/cmake/ports/**', 'triplets/**') }}
+          restore-keys: |
+            vcpkg-android-${{ runner.os }}-
+
+      - name: Bootstrap vcpkg
+        run: |
+          set -euo pipefail
+          baseline="$(jq -r '."builtin-baseline"' vcpkg.json)"
+          test -n "$baseline"
+          test "$baseline" != "null"
+          if [ ! -d "$HOME/vcpkg/.git" ]; then
+            git clone --filter=blob:none https://github.com/microsoft/vcpkg "$HOME/vcpkg"
+          fi
+          current="$(git -C "$HOME/vcpkg" rev-parse HEAD || echo none)"
+          if [ "$current" != "$baseline" ]; then
+            git -C "$HOME/vcpkg" fetch origin "$baseline"
+            git -C "$HOME/vcpkg" checkout "$baseline"
+            rm -f "$HOME/vcpkg/vcpkg"
+          fi
+          if [ ! -f "$HOME/vcpkg/vcpkg" ]; then
+            "$HOME/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          fi
+          mkdir -p "$HOME/.cache/vcpkg/archives"
+          echo "VCPKG_ROOT=$HOME/vcpkg" >> "$GITHUB_ENV"
+          echo "VCPKG_DEFAULT_BINARY_CACHE=$HOME/.cache/vcpkg/archives" >> "$GITHUB_ENV"
+
+      - name: Configure
+        run: |
+          set -euo pipefail
+          cmake --preset "$PRESET" \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache 2>&1 | tee configure.log
+
+      - name: Build Zero Hour native library
+        if: ${{ inputs.configure_only != true }}
+        run: |
+          set -euo pipefail
+          cmake --build "build/$PRESET" --target z_generals --parallel "$(nproc)" 2>&1 | tee build.log
+
+      - name: Verify native outputs
+        if: ${{ inputs.configure_only != true }}
+        run: |
+          set -euo pipefail
+          main="build/$PRESET/GeneralsMD/Code/Main/libmain.so"
+          sdl="build/$PRESET/GeneralsMD/Code/Main/libSDL3.so"
+          cxx="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
+          test -f "$main"
+          test -f "$sdl"
+          test -f "$cxx"
+          file "$main" "$sdl" "$cxx"
+          for lib in "$main" "$sdl" "$cxx"; do
+            echo "== $lib"
+            readelf -lW "$lib" | awk '$1 == "LOAD" { print }'
+            while read -r align; do
+              (( align >= 16384 )) || { echo "::error::$lib has a LOAD segment aligned below 16 KB: $align"; exit 1; }
+            done < <(readelf -lW "$lib" | awk '$1 == "LOAD" { print $NF }')
+          done
+
+      - name: Upload native libraries
+        if: ${{ inputs.configure_only != true }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-native-${{ env.PRESET }}
+          path: |
+            build/${{ env.PRESET }}/GeneralsMD/Code/Main/libmain.so
+            build/${{ env.PRESET }}/GeneralsMD/Code/Main/libSDL3.so
+          if-no-files-found: error
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-native-logs-${{ github.run_attempt }}
+          path: |
+            configure.log
+            build.log
+          if-no-files-found: ignore
+
+      - name: Save vcpkg cache
+        if: ${{ always() && steps.cache-vcpkg.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            ~/vcpkg
+            ~/.cache/vcpkg/archives
+          key: ${{ steps.cache-vcpkg.outputs.cache-primary-key }}
+
+      - name: Save ccache
+        if: always()
+        uses: actions/cache/save@v5
+        with:
+          path: ~/.cache/ccache
+          key: ccache-android-${{ env.PRESET }}-${{ github.run_id }}

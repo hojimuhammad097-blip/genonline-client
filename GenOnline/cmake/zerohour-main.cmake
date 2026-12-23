@@ -7,7 +7,11 @@ include(${CMAKE_CURRENT_LIST_DIR}/version-info.cmake)
 genonline_version_info(z_generals zerohour "Generals Online client for Zero Hour")
 
 macro(genonline_zerohour_main_targets)
-    set_target_properties(z_generals PROPERTIES OUTPUT_NAME "genonline_zerohour${RTS_BUILD_OUTPUT_SUFFIX}")
+    if(ANDROID)
+        set_target_properties(z_generals PROPERTIES OUTPUT_NAME "main")
+    else()
+        set_target_properties(z_generals PROPERTIES OUTPUT_NAME "genonline_zerohour${RTS_BUILD_OUTPUT_SUFFIX}")
+    endif()
     if(MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 4)
         # The 32 bit game gets 4 GB of address space on 64 bit Windows instead of 2 GB.
         target_link_options(z_generals PRIVATE /LARGEADDRESSAWARE)
