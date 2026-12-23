@@ -4,6 +4,7 @@
   "dependencies": [
     "zlib",
     { "name": "icu", "platform": "!windows" },
+    { "name": "freetype", "platform": "android" },
     "stb",
     "genonline-plugin-sdk",
     "protobuf",

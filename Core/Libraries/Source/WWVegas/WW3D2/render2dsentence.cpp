@@ -70,9 +70,12 @@
 #if !defined(_WIN32) && !defined(__APPLE__)
 #include <ft2build.h>
 #include FT_FREETYPE_H
-#if !defined(__EMSCRIPTEN__)
+#if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
 #include <fontconfig/fontconfig.h>
 #endif
+#endif
+#if defined(__ANDROID__)
+#include <unistd.h>
 #endif
 
 #include <Utility/algorithm_adapter.h>
@@ -2373,11 +2376,33 @@ FontCharsClass::Create_GDI_Font (const char *font_name)
 	IsUIFont = UIFontDataIndex >= 0;
 	if (!IsUIFont) {
 #endif
-#if defined(GENONLINE) && defined(__EMSCRIPTEN__)
-	// GenOnline @fix bobtista 17/12/2026 A browser has no system fonts, so only the embedded UI fonts load.
-	const unsigned char *font_path = nullptr;
+#if defined(GENONLINE) && (defined(__EMSCRIPTEN__) || defined(__ANDROID__))
+	const char *font_path = nullptr;
 	int face_index = 0;
 	bool found_font = false;
+#if defined(__EMSCRIPTEN__)
+	// GenOnline @fix bobtista 17/12/2026 A browser has no system fonts, so only the embedded UI fonts load.
+#else
+	static const char *const regular_fonts[] = {
+		"/system/fonts/Roboto-Regular.ttf",
+		"/system/fonts/DroidSans.ttf",
+	};
+	static const char *const bold_fonts[] = {
+		"/system/fonts/Roboto-Bold.ttf",
+		"/system/fonts/Roboto-Regular.ttf",
+		"/system/fonts/DroidSans-Bold.ttf",
+		"/system/fonts/DroidSans.ttf",
+	};
+	const char *const *candidates = IsBold ? bold_fonts : regular_fonts;
+	const size_t candidate_count = IsBold ? ARRAY_SIZE(bold_fonts) : ARRAY_SIZE(regular_fonts);
+	for (size_t index = 0; index < candidate_count; ++index) {
+		if (access(candidates[index], R_OK) == 0) {
+			font_path = candidates[index];
+			found_font = true;
+			break;
+		}
+	}
+#endif
 #else
 	FcConfig *config = FcInitLoadConfigAndFonts();
 	FcPattern *pattern = config != nullptr
@@ -2409,7 +2434,7 @@ FontCharsClass::Create_GDI_Font (const char *font_name)
 		? FT_New_Face(FTLibrary, reinterpret_cast<const char *>(font_path), face_index, &FTFace)
 		: FT_Err_Cannot_Open_Resource;
 
-#if !defined(__EMSCRIPTEN__)
+#if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
 	if (match != nullptr) {
 		FcPatternDestroy(match);
 	}
