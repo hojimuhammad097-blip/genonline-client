@@ -30,6 +30,7 @@ on:
       - 'CMakePresets.json'
       - 'vcpkg.json'
       - 'vcpkg-configuration.json'
+      - 'android/**'
       - '.github/workflows/genonline-build-android.yml'
 
 jobs:
@@ -174,14 +175,84 @@ jobs:
             done < <(readelf -lW "$lib" | awk '$1 == "LOAD" { print $NF }')
           done
 
+      - name: Setup Gradle
+        if: ${{ inputs.configure_only != true }}
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Stage Android shell inputs
+        if: ${{ inputs.configure_only != true }}
+        run: |
+          set -euo pipefail
+          main="build/$PRESET/GeneralsMD/Code/Main/libmain.so"
+          sdl="build/$PRESET/GeneralsMD/Code/Main/libSDL3.so"
+          cxx="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
+          strip_tool="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -name llvm-strip -type f | head -1)"
+          jni="android/app/src/main/jniLibs/arm64-v8a"
+          java_sdl="android/app/src/main/java-sdl/org/libsdl/app"
+          test -n "$strip_tool"
+          rm -rf "$jni" "$java_sdl"
+          mkdir -p "$jni" "$java_sdl"
+          cp "$main" "$jni/libmain.so"
+          "$strip_tool" --strip-debug "$jni/libmain.so"
+          cp "$sdl" "$jni/libSDL3.so"
+          cp "$cxx" "$jni/libc++_shared.so"
+          sdl_java_src="$(find "build/$PRESET" -type d -path '*/sdl3-src/android-project/app/src/main/java/org/libsdl/app' | head -1)"
+          test -n "$sdl_java_src"
+          cp "$sdl_java_src"/*.java "$java_sdl/"
+          find "$jni" -maxdepth 1 -type f -printf '%f %s bytes\n' | sort
+          echo "SDL Java files: $(find "$java_sdl" -maxdepth 1 -name '*.java' | wc -l)"
+
       - name: Upload native libraries
         if: ${{ inputs.configure_only != true }}
         uses: actions/upload-artifact@v4
         with:
           name: android-native-${{ env.PRESET }}
           path: |
-            build/${{ env.PRESET }}/GeneralsMD/Code/Main/libmain.so
-            build/${{ env.PRESET }}/GeneralsMD/Code/Main/libSDL3.so
+            android/app/src/main/jniLibs/arm64-v8a/libmain.so
+            android/app/src/main/jniLibs/arm64-v8a/libSDL3.so
+            android/app/src/main/jniLibs/arm64-v8a/libc++_shared.so
+          if-no-files-found: error
+
+      - name: Build Android APK
+        if: ${{ inputs.configure_only != true }}
+        working-directory: android
+        run: |
+          set -euo pipefail
+          gradle assembleDebug --no-daemon --stacktrace 2>&1 | tee ../gradle-build.log
+
+      - name: Verify Android APK
+        if: ${{ inputs.configure_only != true }}
+        run: |
+          set -euo pipefail
+          apk="android/app/build/outputs/apk/debug/app-debug.apk"
+          aapt2="$ANDROID_HOME/build-tools/35.0.0/aapt2"
+          apksigner="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          test -f "$apk"
+          test -x "$aapt2"
+          test -x "$apksigner"
+          unzip -l "$apk" | tee apk-contents.txt
+          grep -q 'lib/arm64-v8a/libmain.so' apk-contents.txt
+          grep -q 'lib/arm64-v8a/libSDL3.so' apk-contents.txt
+          grep -q 'lib/arm64-v8a/libc++_shared.so' apk-contents.txt
+          "$aapt2" dump badging "$apk" | tee apk-badging.txt
+          grep -q "package: name='com.generalsx.zerohour.online'" apk-badging.txt
+          "$apksigner" verify --verbose --print-certs "$apk" | tee apk-signing.txt
+          sha256sum "$apk" | tee apk-sha256.txt
+          ls -lh "$apk"
+
+      - name: Upload Android APK
+        if: ${{ inputs.configure_only != true }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: generals-online-android-debug
+          path: |
+            android/app/build/outputs/apk/debug/app-debug.apk
+            apk-badging.txt
+            apk-signing.txt
+            apk-sha256.txt
+            apk-contents.txt
           if-no-files-found: error
 
       - name: Upload build logs
@@ -192,6 +263,11 @@ jobs:
           path: |
             configure.log
             build.log
+            gradle-build.log
+            apk-contents.txt
+            apk-badging.txt
+            apk-signing.txt
+            apk-sha256.txt
           if-no-files-found: ignore
 
       - name: Save vcpkg cache

@@ -17,8 +17,10 @@
 
 #include <SDL3/SDL.h>
 // GenOnline @feature arcticdolphin 23/12/2026 SDLActivity calls the exported SDL_main entry point.
+// GenOnline @feature arcticdolphin 23/12/2026 Android needs chdir and access for the game folder setup.
 #if defined(__ANDROID__)
 #include <SDL3/SDL_main.h>
+#include <unistd.h>
 #endif
 #if defined(__APPLE__)
 #include <SDL3/SDL_metal.h>
@@ -214,6 +216,92 @@ int main(int argc, char **argv)
 	initMemoryManager();
 #endif
 
+// GenOnline @feature arcticdolphin 23/12/2026 Point the engine at the Android game data and writable user folders.
+#if defined(__ANDROID__)
+	setenv("SDL_ANDROID_BLOCK_ON_PAUSE", "0", 0);
+	{
+		const char *internalPath = SDL_GetAndroidInternalStoragePath();
+		const char *externalPath = SDL_GetAndroidExternalStoragePath();
+		const char *cachePath = SDL_GetAndroidCachePath();
+
+		if (internalPath != nullptr)
+		{
+			setenv("HOME", internalPath, 1);
+		}
+
+		bool didChdir = false;
+		if (internalPath != nullptr)
+		{
+			char markerPath[1024];
+			snprintf(markerPath, sizeof(markerPath), "%s/gamedata_path.txt", internalPath);
+			FILE *marker = fopen(markerPath, "r");
+			if (marker != nullptr)
+			{
+				char customPath[900] = {0};
+				if (fgets(customPath, sizeof(customPath), marker) != nullptr)
+				{
+					size_t len = strlen(customPath);
+					while (len > 0 && (customPath[len - 1] == '\n' || customPath[len - 1] == '\r'))
+					{
+						customPath[--len] = '\0';
+					}
+					if (len > 0 && chdir(customPath) == 0)
+					{
+						didChdir = true;
+						fprintf(stderr, "INFO: Android working directory: %s\n", customPath);
+					}
+				}
+				fclose(marker);
+			}
+		}
+
+		if (!didChdir && externalPath != nullptr)
+		{
+			char gameData[1024];
+			snprintf(gameData, sizeof(gameData), "%s/GameData", externalPath);
+			if (access(gameData, R_OK) == 0 && chdir(gameData) == 0)
+			{
+				didChdir = true;
+				fprintf(stderr, "INFO: Android working directory (GameData): %s\n", gameData);
+			}
+			else if (chdir(externalPath) == 0)
+			{
+				didChdir = true;
+				fprintf(stderr, "INFO: Android working directory: %s\n", externalPath);
+			}
+		}
+
+		if (internalPath != nullptr)
+		{
+			char markerPath[1024];
+			snprintf(markerPath, sizeof(markerPath), "%s/generals_base_path.txt", internalPath);
+			FILE *marker = fopen(markerPath, "r");
+			if (marker != nullptr)
+			{
+				char basePath[900] = {0};
+				if (fgets(basePath, sizeof(basePath), marker) != nullptr)
+				{
+					size_t len = strlen(basePath);
+					while (len > 0 && (basePath[len - 1] == '\n' || basePath[len - 1] == '\r'))
+					{
+						basePath[--len] = '\0';
+					}
+					if (len > 0)
+					{
+						setenv("CNC_GENERALS_PATH", basePath, 1);
+					}
+				}
+				fclose(marker);
+			}
+		}
+
+		if (cachePath != nullptr)
+		{
+			setenv("DXVK_STATE_CACHE_PATH", cachePath, 0);
+		}
+	}
+#endif
+
 	// TheSuperHackers @bugfix bobtista 30/04/2026 Build a Win32-style
 	// command-line string from argv so GetCommandLineA() in the compat
 	// shim returns the real arguments. The legacy parser expects token 0
@@ -296,6 +384,10 @@ int main(int argc, char **argv)
 	}
 
 	GGC_TRACE("calling SDL_Init");
+// GenOnline @feature arcticdolphin 23/12/2026 Let single touch drive the mouse until native touch controls are ported.
+#if defined(__ANDROID__)
+	SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
+#endif
 	if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS))
 	{
 		SDL_Log("SDL_Init failed: %s", SDL_GetError());
