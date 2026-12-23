@@ -1615,11 +1615,18 @@ static bgfx::RendererType::Enum GetRequestedRendererType()
         {
             return bgfx::RendererType::OpenGL;
         }
+        if (std::strcmp(override_, "essl") == 0 || std::strcmp(override_, "gles") == 0 || std::strcmp(override_, "opengles") == 0)
+        {
+            return bgfx::RendererType::OpenGLES;
+        }
     }
 #if defined(GGC_BGFX_RENDERER_METAL)
     return bgfx::RendererType::Metal;
 #elif defined(GGC_BGFX_RENDERER_VULKAN)
     return bgfx::RendererType::Vulkan;
+#elif defined(GGC_BGFX_RENDERER_ESSL)
+    // GenOnline @fix arcticdolphin 23/12/2026 The Android build compiles only the ESSL shader profile.
+    return bgfx::RendererType::OpenGLES;
 #else
     return bgfx::RendererType::Direct3D11;
 #endif
@@ -1635,6 +1642,10 @@ bgfx::RendererType::Enum GetConfiguredRendererType()
 #elif defined(GGC_BGFX_RENDERER_VULKAN)
     const bgfx::RendererType::Enum compiled = bgfx::RendererType::Vulkan;
     const bool supported = requested == bgfx::RendererType::Vulkan;
+#elif defined(GGC_BGFX_RENDERER_ESSL)
+    // GenOnline @fix arcticdolphin 23/12/2026 Accept only the renderer that matches the compiled ESSL shaders.
+    const bgfx::RendererType::Enum compiled = bgfx::RendererType::OpenGLES;
+    const bool supported = requested == bgfx::RendererType::OpenGLES;
 #else
     const bgfx::RendererType::Enum compiled = bgfx::RendererType::Direct3D11;
     const bool supported = requested == bgfx::RendererType::Direct3D11 || requested == bgfx::RendererType::Direct3D12;
@@ -1713,6 +1724,13 @@ void *GetNativeWindowHandle(void *window)
     {
         return nativeWindow;
     }
+#elif defined(__ANDROID__)
+    // GenOnline @fix arcticdolphin 23/12/2026 Android defines __linux__ and bgfx needs an ANativeWindow rather than an X11 or Wayland handle.
+    void *nativeWindow = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, NULL);
+    if (nativeWindow != NULL)
+    {
+        return nativeWindow;
+    }
 #elif defined(_WIN32)
     void *nativeWindow = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
     if (nativeWindow != NULL)
@@ -1750,7 +1768,7 @@ void *GetNativeWindowHandle(void *window)
 // returns nullptr elsewhere, where bgfx derives the device from nwh alone.
 void *GetNativeDisplayHandle(void *window)
 {
-#if defined(SAGE_USE_SDL3) && defined(__linux__)
+#if defined(SAGE_USE_SDL3) && defined(__linux__) && !defined(__ANDROID__)
     if (window != NULL)
     {
         SDL_Window *sdlWindow = static_cast<SDL_Window *>(window);
@@ -4579,7 +4597,7 @@ void BgfxBackend::Initialize(void * hwnd, int /*width*/, int /*height*/)
     pd.context = nullptr;
     pd.backBuffer = nullptr;
     pd.backBufferDS = nullptr;
-#if defined(SAGE_USE_SDL3) && defined(__linux__)
+#if defined(SAGE_USE_SDL3) && defined(__linux__) && !defined(__ANDROID__)
     // bgfx reads nwh and ndt as X11 handles unless told otherwise, so a Wayland surface crashes in libX11.
     if (pd.nwh != nullptr && pd.nwh == SDL_GetPointerProperty(SDL_GetWindowProperties(static_cast<SDL_Window *>(g_device.window)), SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, NULL))
     {
