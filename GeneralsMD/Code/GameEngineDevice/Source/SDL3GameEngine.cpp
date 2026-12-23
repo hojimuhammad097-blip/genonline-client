@@ -15,6 +15,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#if defined(__ANDROID__)
+#include <atomic>
+#endif
 #if defined(_WIN32)
 // TheSuperHackers @build bobtista 08/06/2026 strings.h is POSIX; MSVC has no such header.
 // strcasecmp lives in <string.h> as _stricmp on Windows.
@@ -73,6 +76,28 @@
 extern Mouse *TheMouse;
 extern Keyboard *TheKeyboard;
 
+#if defined(__ANDROID__)
+static std::atomic<bool> s_androidBackgrounded{false};
+
+// GenOnline @feature arcticdolphin 23/12/2026 Android tears down the native surface in the background and reports it through events outside the poll loop.
+static bool SDLCALL androidLifecycleWatcher(void *userdata, SDL_Event *event)
+{
+	(void)userdata;
+	if (event != nullptr)
+	{
+		if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND || event->type == SDL_EVENT_DID_ENTER_BACKGROUND)
+		{
+			s_androidBackgrounded.store(true);
+		}
+		else if (event->type == SDL_EVENT_DID_ENTER_FOREGROUND)
+		{
+			s_androidBackgrounded.store(false);
+		}
+	}
+	return true;
+}
+#endif
+
 #if defined(GENONLINE)
 // Same rules as Win32GameEngine::shouldKeepRunningInBackground.
 static Bool shouldKeepRunningInBackground()
@@ -118,6 +143,9 @@ SDL3GameEngine::~SDL3GameEngine()
 void SDL3GameEngine::init()
 {
 	m_sdlWindow = TheSDL3Window;
+#if defined(__ANDROID__)
+	SDL_AddEventWatch(androidLifecycleWatcher, nullptr);
+#endif
 	GameEngine::init();
 }
 
@@ -129,6 +157,13 @@ void SDL3GameEngine::reset()
 void SDL3GameEngine::update()
 {
 	pollSDL3Events();
+#if defined(__ANDROID__)
+	if (s_androidBackgrounded.load())
+	{
+		SDL_Delay(50);
+		return;
+	}
+#endif
 #if defined(__linux__)
 	rebuildLayoutsWhenIdle();  // here and not in the event pump: the score screen and load screen pump events inside their own loops
 #endif

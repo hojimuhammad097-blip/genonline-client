@@ -615,6 +615,10 @@ inline Bool isResolutionSupported(const ResolutionDescClass &res)
 }
 
 #if defined(SAGE_USE_SDL3)
+// GenOnline @feature arcticdolphin 23/12/2026 Android defines __linux__ but uses a mobile surface instead of a desktop window system.
+#if defined(__linux__) && !defined(__ANDROID__)
+#define GGC_SDL3_DESKTOP_LINUX 1
+#endif
 // TheSuperHackers @bugfix bobtista 11/06/2026 Offer a curated set of standard resolutions clamped
 // to the desktop size (raw SDL fullscreen modes are non-standard on HiDPI and omit 800x600);
 // setDisplayMode already snaps requests to the nearest real fullscreen mode.
@@ -628,7 +632,7 @@ extern SDL_Window *TheSDL3Window;
 static void SetGameWindowSize(int pixelW, int pixelH)
 {
 	float density = 1.0f;
-#if defined(__linux__)
+#if defined(GGC_SDL3_DESKTOP_LINUX)
 	const float windowDensity = SDL_GetWindowPixelDensity(TheSDL3Window);
 	if (windowDensity > 0.0f)
 	{
@@ -640,7 +644,7 @@ static void SetGameWindowSize(int pixelW, int pixelH)
 
 static void GetGameWindowSize(int *w, int *h)
 {
-#if defined(__linux__)
+#if defined(GGC_SDL3_DESKTOP_LINUX)
 	SDL_GetWindowSizeInPixels(TheSDL3Window, w, h);
 #else
 	SDL_GetWindowSize(TheSDL3Window, w, h);
@@ -667,7 +671,7 @@ static bool GetGameDesktopSize(int *w, int *h)
 		return false;
 	}
 	float density = 1.0f;
-#if defined(__linux__)
+#if defined(GGC_SDL3_DESKTOP_LINUX)
 	density = desktop->pixel_density > 0.0f ? desktop->pixel_density : 1.0f;
 #endif
 	*w = (int)std::lround(desktop->w * density);
@@ -683,7 +687,24 @@ static void SetGameFullscreenMode(int &xres, int &yres)
 	const SDL_DisplayID display = SDL_GetDisplayForWindow(TheSDL3Window);
 	SDL_DisplayMode mode;
 	bool isDesktopSize = false;
-#if defined(__linux__)
+#if defined(__ANDROID__)
+	// GenOnline @fix arcticdolphin 23/12/2026 Android exposes one native surface and cannot switch display modes.
+	(void)display;
+	(void)mode;
+	SDL_SetWindowFullscreenMode(TheSDL3Window, nullptr);
+	SDL_SetWindowFullscreen(TheSDL3Window, true);
+	SDL_SyncWindow(TheSDL3Window);
+	int actualW = 0;
+	int actualH = 0;
+	GetGameWindowSize(&actualW, &actualH);
+	if (actualW > 0 && actualH > 0)
+	{
+		xres = actualW;
+		yres = actualH;
+	}
+	return;
+#endif
+#if defined(GGC_SDL3_DESKTOP_LINUX)
 	// The native size in pixels is the desktop itself; a mode search would match it in points. The other
 	// modes report a density of 1 (Wayland emulates them), so they are searched with the size as it is.
 	int desktopW = 0;
@@ -910,7 +931,7 @@ Bool W3DDisplay::setDisplayMode( UnsignedInt xres, UnsignedInt yres, UnsignedInt
 			SDL_SetWindowFullscreen(TheSDL3Window, false);
 			SetGameWindowSize((int)xres, (int)yres);
 			SDL_SyncWindow(TheSDL3Window);
-#if defined(__linux__)
+#if defined(GGC_SDL3_DESKTOP_LINUX)
 			// the pixel size after rounding through points is the size bgfx renders, so the game uses it
 			int realW = 0;
 			int realH = 0;
@@ -942,7 +963,7 @@ Bool W3DDisplay::setDisplayMode( UnsignedInt xres, UnsignedInt yres, UnsignedInt
 #endif
 			{
 				SetGameFullscreenMode(modeW, modeH);
-#if defined(__linux__)
+#if defined(GGC_SDL3_DESKTOP_LINUX)
 				// the size of the mode SDL switches to is the size bgfx renders, so the game uses it
 				xres = (UnsignedInt)modeW;
 				yres = (UnsignedInt)modeH;
@@ -1379,11 +1400,11 @@ void W3DDisplay::init()
 					SDL_SetWindowPosition(TheSDL3Window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
 					SDL_SyncWindow(TheSDL3Window);
 				}
-#if !defined(__linux__)
+#if !defined(GGC_SDL3_DESKTOP_LINUX)
 				else
 #endif
 				{
-#if defined(__linux__)
+#if defined(GGC_SDL3_DESKTOP_LINUX)
 					// Fullscreen starts at the desktop size; switch to the saved resolution when it is another one,
 					// or the choice from the options never survives a restart.
 					int startW = 0, startH = 0;
