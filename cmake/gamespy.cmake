@@ -20,6 +20,15 @@ if(GAMESPY_INTERFACE_DEFINITIONS)
 endif()
 
 # Bionic has no pthread_cancel; GameSpy only calls it from its last-resort thread cancel helper.
-if(ANDROID AND TARGET gscommon)
-    target_compile_options(gscommon PRIVATE "-Dpthread_cancel(t)=(0)")
+if(ANDROID)
+    foreach(_gamespy_object IN ITEMS
+            gscommon gschat gsnatneg gsqr gsqr2 gscdkey gshttp gsgt2 gsgp gsgstats
+            gspinger gsserverbrowsing gspeer gspt gssake gswebservices gssc gsvoice2)
+        if(TARGET ${_gamespy_object})
+            set_target_properties(${_gamespy_object} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+        endif()
+    endforeach()
+    if(TARGET gscommon)
+        target_compile_options(gscommon PRIVATE "-Dpthread_cancel(t)=(0)")
+    endif()
 endif()
