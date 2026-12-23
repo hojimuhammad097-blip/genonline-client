@@ -18,3 +18,8 @@ if(GAMESPY_INTERFACE_DEFINITIONS)
     list(REMOVE_ITEM GAMESPY_INTERFACE_DEFINITIONS GSI_WINSOCK2)
     set_target_properties(gamespy PROPERTIES INTERFACE_COMPILE_DEFINITIONS "${GAMESPY_INTERFACE_DEFINITIONS}")
 endif()
+
+# Bionic has no pthread_cancel; GameSpy only calls it from its last-resort thread cancel helper.
+if(ANDROID AND TARGET gscommon)
+    target_compile_options(gscommon PRIVATE "-Dpthread_cancel(t)=(0)")
+endif()
