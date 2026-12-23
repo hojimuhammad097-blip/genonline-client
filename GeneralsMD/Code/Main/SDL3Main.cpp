@@ -247,6 +247,10 @@ int main(int argc, char **argv)
 		const char *internalPath = SDL_GetAndroidInternalStoragePath();
 		const char *externalPath = SDL_GetAndroidExternalStoragePath();
 		const char *cachePath = SDL_GetAndroidCachePath();
+		GenOnlineAndroidDiag("android paths internal=%s external=%s cache=%s",
+			internalPath != nullptr ? internalPath : "(null)",
+			externalPath != nullptr ? externalPath : "(null)",
+			cachePath != nullptr ? cachePath : "(null)");
 
 		if (internalPath != nullptr)
 		{
@@ -326,10 +330,13 @@ int main(int argc, char **argv)
 
 		char cwd[1024] = {0};
 		getcwd(cwd, sizeof(cwd));
-		GenOnlineAndroidDiag("env home=%s cwd=%s internal=%s external=%s cache=%s chdir=%d base=%s",
-			internalPath != nullptr ? internalPath : "(null)", cwd,
-			externalPath != nullptr ? externalPath : "(null)", cachePath != nullptr ? cachePath : "(null)",
-			didChdir ? 1 : 0, getenv("CNC_GENERALS_PATH") != nullptr ? getenv("CNC_GENERALS_PATH") : "(null)");
+		GenOnlineAndroidDiag("env home=%s external=%s cache=%s chdir=%d base=%s cwd=%s",
+			internalPath != nullptr ? internalPath : "(null)",
+			externalPath != nullptr ? externalPath : "(null)",
+			cachePath != nullptr ? cachePath : "(null)",
+			didChdir ? 1 : 0,
+			getenv("CNC_GENERALS_PATH") != nullptr ? getenv("CNC_GENERALS_PATH") : "(null)",
+			cwd);
 	}
 #endif
 
