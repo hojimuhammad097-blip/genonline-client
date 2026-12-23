@@ -175,6 +175,13 @@ jobs:
             done < <(readelf -lW "$lib" | awk '$1 == "LOAD" { print $NF }')
           done
 
+      - name: Set up JDK 17
+        if: ${{ inputs.configure_only != true }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
       - name: Setup Gradle
         if: ${{ inputs.configure_only != true }}
         uses: gradle/actions/setup-gradle@v4
