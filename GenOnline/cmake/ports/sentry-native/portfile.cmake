@@ -18,7 +18,9 @@ file(REMOVE_RECURSE "${SOURCE_PATH}/external/crashpad/third_party/zlib/zlib")
 
 vcpkg_list(SET options)
 
-if(NOT "backend" IN_LIST FEATURES)
+if(VCPKG_TARGET_IS_ANDROID)
+    vcpkg_list(APPEND options "-DSENTRY_BACKEND=none")
+elseif(NOT "backend" IN_LIST FEATURES)
     vcpkg_list(APPEND options "-DSENTRY_BACKEND=none")
 else()
     # The native backend walks the crashed stacks on the player's machine and sends a full event that GlitchTip symbolicates.
