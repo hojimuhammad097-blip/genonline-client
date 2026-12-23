@@ -37,7 +37,7 @@ macro(genonline_core_gameenginedevice_targets)
             Include/VideoDevice/FFmpeg/FFmpegAudioMetadata.h
             Source/VideoDevice/FFmpeg/FFmpegAudioMetadata.cpp
         )
-    elseif(RTS_BUILD_OPTION_MODERN_MEDIA AND EMSCRIPTEN)
+    elseif(RTS_BUILD_OPTION_MODERN_MEDIA AND (EMSCRIPTEN OR ANDROID))
         target_sources(corei_gameenginedevice_private INTERFACE
             Include/VideoDevice/FFmpeg/FFmpegAudioFile.h
             Include/VideoDevice/FFmpeg/FFmpegAudioMetadata.h

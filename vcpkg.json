@@ -10,6 +10,7 @@
     "protobuf",
     { "name": "openssl", "platform": "emscripten" },
     { "name": "drlibs", "platform": "emscripten" },
+    { "name": "drlibs", "platform": "android" },
     { "name": "openal-soft", "platform": "emscripten" },
     {
       "name": "curl",
