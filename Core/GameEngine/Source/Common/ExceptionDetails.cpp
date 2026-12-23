@@ -98,8 +98,22 @@ void copyTypeName(const EXCEPTION_RECORD *record, char *out)
 int walkFrames(const CONTEXT *context, void **frames)
 {
 #if defined(_WIN64)
-	frames[0] = reinterpret_cast<void *>(context->Rip);
-	return 1;
+	CONTEXT caller = *context;
+	// The copy leaves out the extended state that follows the original, so the unwinder must not look for it.
+	caller.ContextFlags = CONTEXT_FULL;
+	int count = 0;
+	while (count < THROW_FRAMES && caller.Rip != 0)
+	{
+		frames[count++] = reinterpret_cast<void *>(caller.Rip);
+		DWORD64 imageBase = 0;
+		PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(caller.Rip, &imageBase, nullptr);
+		if (function == nullptr)
+			break;
+		void *handlerData = nullptr;
+		DWORD64 establisherFrame = 0;
+		RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, caller.Rip, function, &caller, &handlerData, &establisherFrame, nullptr);
+	}
+	return count;
 #else
 	const NT_TIB *tib = reinterpret_cast<const NT_TIB *>(NtCurrentTeb());
 	const ULONG_PTR low = reinterpret_cast<ULONG_PTR>(tib->StackLimit);
@@ -133,6 +147,8 @@ LONG CALLBACK recordThrow(EXCEPTION_POINTERS *pointers)
 		return EXCEPTION_CONTINUE_SEARCH;
 	}
 	ThrowSite &site = t_lastThrow;
+	// A walk that faults must not leave the frames of an earlier throw.
+	site.count = 0;
 	__try
 	{
 		site.count = walkFrames(pointers->ContextRecord, site.frames);
