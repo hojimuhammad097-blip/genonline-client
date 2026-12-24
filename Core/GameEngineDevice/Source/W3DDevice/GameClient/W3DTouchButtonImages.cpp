@@ -35,6 +35,7 @@
 #include "WW3D2/texture.h"
 #include "W3DDevice/GameClient/W3DTouchButtonImages.h"
 
+#include <algorithm>
 #include <math.h>
 
 namespace
@@ -111,7 +112,7 @@ namespace
 			const Real ax = p.x[ e ] + dx, ay = p.y[ e ] + dy;
 			const Real ex = p.x[ n ] - p.x[ e ], ey = p.y[ n ] - p.y[ e ];
 			const Real len = sqrtf( ex * ex + ey * ey );
-			d = min( d, sign * ( ( px - ax ) * ey - ( py - ay ) * ex ) / len );
+			d = std::min( d, sign * ( ( px - ax ) * ey - ( py - ay ) * ex ) / len );
 		}
 		return d;
 	}
@@ -121,7 +122,7 @@ namespace
 	{
 		Real d = -1e9f;
 		for( Int i = 0; i < icon.count; ++i )
-			d = max( d, insidePoly( icon.polys[ i ], px, py, dx, dy ) );
+			d = std::max( d, insidePoly( icon.polys[ i ], px, py, dx, dy ) );
 		return d;
 	}
 
@@ -256,13 +257,13 @@ namespace
 	// Signed distance to a rounded rectangle [0,w]x[0,h] with corner radius r; positive inside.
 	Real insideRounded( Real px, Real py, Real w, Real h, Real r )
 	{
-		const Real cx = max( r, min( px, w - r ) );
-		const Real cy = max( r, min( py, h - r ) );
+		const Real cx = std::max( r, std::min( px, w - r ) );
+		const Real cy = std::max( r, std::min( py, h - r ) );
 		const Real dx = px - cx, dy = py - cy;
 		if( px >= r && px <= w - r )
-			return min( py, h - py );
+			return std::min( py, h - py );
 		if( py >= r && py <= h - r )
-			return min( px, w - px );
+			return std::min( px, w - px );
 		return r - sqrtf( dx * dx + dy * dy );
 	}
 
