@@ -127,8 +127,10 @@ struct AndroidTouchGesture
 	float dualLastY = 0.0f;
 	bool singleMoved = false;
 	bool singleLeftDown = false;
+	bool singleRightDown = false;
 	bool singleSuppressed = false;
 	bool dualMoved = false;
+	bool dualLeftDown = false;
 	bool dualRightDown = false;
 	Uint64 lastTapTicks = 0;
 	float lastTapX = 0.0f;
@@ -250,8 +252,10 @@ void androidTouchDown(const SDL_TouchFingerEvent &event)
 		s_androidTouch.scrollAccum = 0.0f;
 		s_androidTouch.singleMoved = false;
 		s_androidTouch.singleLeftDown = false;
+		s_androidTouch.singleRightDown = false;
 		s_androidTouch.singleSuppressed = false;
 		s_androidTouch.dualMoved = false;
+		s_androidTouch.dualLeftDown = false;
 		s_androidTouch.dualRightDown = false;
 		androidTouchEmitMotion(x, y);
 		return;
@@ -265,6 +269,11 @@ void androidTouchDown(const SDL_TouchFingerEvent &event)
 			androidTouchEmitButton(SDL_BUTTON_LEFT, false, 1, s_androidTouch.fingers[0].x, s_androidTouch.fingers[0].y);
 			s_androidTouch.singleLeftDown = false;
 		}
+		if (s_androidTouch.singleRightDown)
+		{
+			androidTouchEmitButton(SDL_BUTTON_RIGHT, false, 1, s_androidTouch.fingers[0].x, s_androidTouch.fingers[0].y);
+			s_androidTouch.singleRightDown = false;
+		}
 		s_androidTouch.fingers[1] = { event.fingerID, x, y, true };
 		s_androidTouch.count = 2;
 		s_androidTouch.singleSuppressed = true;
@@ -273,9 +282,15 @@ void androidTouchDown(const SDL_TouchFingerEvent &event)
 		s_androidTouch.dualStartX = s_androidTouch.dualLastX = centerX;
 		s_androidTouch.dualStartY = s_androidTouch.dualLastY = centerY;
 		s_androidTouch.dualMoved = false;
-		androidTouchEmitMotion(centerX, centerY);
-		androidTouchEmitButton(SDL_BUTTON_RIGHT, true, 1, centerX, centerY);
-		s_androidTouch.dualRightDown = true;
+		s_androidTouch.dualLeftDown = false;
+		s_androidTouch.dualRightDown = false;
+		const bool shellActive = TheShell != nullptr && TheShell->isShellActive();
+		if (shellActive)
+		{
+			androidTouchEmitMotion(centerX, centerY);
+			androidTouchEmitButton(SDL_BUTTON_RIGHT, true, 1, centerX, centerY);
+			s_androidTouch.dualRightDown = true;
+		}
 	}
 }
 
@@ -298,6 +313,8 @@ void androidTouchMotion(const SDL_TouchFingerEvent &event)
 	s_androidTouch.fingers[index].x = x;
 	s_androidTouch.fingers[index].y = y;
 
+	const bool shellActive = TheShell != nullptr && TheShell->isShellActive();
+
 	if (s_androidTouch.count == 2)
 	{
 		float centerX = (s_androidTouch.fingers[0].x + s_androidTouch.fingers[1].x) * 0.5f;
@@ -306,17 +323,25 @@ void androidTouchMotion(const SDL_TouchFingerEvent &event)
 		float dy = centerY - s_androidTouch.dualStartY;
 		float threshold = androidTouchThreshold();
 		if (!s_androidTouch.dualMoved && dx * dx + dy * dy > threshold * threshold)
+		{
 			s_androidTouch.dualMoved = true;
+			if (!shellActive)
+			{
+				androidTouchEmitMotion(s_androidTouch.dualStartX, s_androidTouch.dualStartY);
+				androidTouchEmitButton(SDL_BUTTON_LEFT, true, 1, s_androidTouch.dualStartX, s_androidTouch.dualStartY);
+				s_androidTouch.dualLeftDown = true;
+			}
+		}
 		s_androidTouch.dualLastX = centerX;
 		s_androidTouch.dualLastY = centerY;
-		androidTouchEmitMotion(centerX, centerY);
+		if (shellActive || s_androidTouch.dualLeftDown)
+			androidTouchEmitMotion(centerX, centerY);
 		return;
 	}
 
 	if (s_androidTouch.count != 1 || s_androidTouch.singleSuppressed)
 		return;
 
-	const bool shellActive = TheShell != nullptr && TheShell->isShellActive();
 	float dx = x - s_androidTouch.pressX;
 	float dy = y - s_androidTouch.pressY;
 	float threshold = androidTouchThreshold();
@@ -352,10 +377,11 @@ void androidTouchMotion(const SDL_TouchFingerEvent &event)
 	{
 		s_androidTouch.singleMoved = true;
 		androidTouchEmitMotion(s_androidTouch.pressX, s_androidTouch.pressY);
-		androidTouchEmitButton(SDL_BUTTON_LEFT, true, 1, s_androidTouch.pressX, s_androidTouch.pressY);
-		s_androidTouch.singleLeftDown = true;
+		androidTouchEmitButton(SDL_BUTTON_RIGHT, true, 1, s_androidTouch.pressX, s_androidTouch.pressY);
+		s_androidTouch.singleRightDown = true;
 	}
-	androidTouchEmitMotion(x, y);
+	if (s_androidTouch.singleMoved)
+		androidTouchEmitMotion(x, y);
 	s_androidTouch.lastX = x;
 	s_androidTouch.lastY = y;
 }
@@ -379,11 +405,24 @@ void androidTouchUp(const SDL_TouchFingerEvent &event, bool canceled)
 
 	if (s_androidTouch.count == 2)
 	{
+		const bool shellActive = TheShell != nullptr && TheShell->isShellActive();
 		if (s_androidTouch.dualRightDown)
 		{
 			androidTouchEmitMotion(s_androidTouch.dualLastX, s_androidTouch.dualLastY);
 			androidTouchEmitButton(SDL_BUTTON_RIGHT, false, 1, s_androidTouch.dualLastX, s_androidTouch.dualLastY);
 			s_androidTouch.dualRightDown = false;
+		}
+		if (s_androidTouch.dualLeftDown)
+		{
+			androidTouchEmitMotion(s_androidTouch.dualLastX, s_androidTouch.dualLastY);
+			androidTouchEmitButton(SDL_BUTTON_LEFT, false, 1, s_androidTouch.dualLastX, s_androidTouch.dualLastY);
+			s_androidTouch.dualLeftDown = false;
+		}
+		else if (!shellActive && !s_androidTouch.dualMoved && !canceled)
+		{
+			androidTouchEmitMotion(s_androidTouch.dualLastX, s_androidTouch.dualLastY);
+			androidTouchEmitButton(SDL_BUTTON_RIGHT, true, 1, s_androidTouch.dualLastX, s_androidTouch.dualLastY);
+			androidTouchEmitButton(SDL_BUTTON_RIGHT, false, 1, s_androidTouch.dualLastX, s_androidTouch.dualLastY);
 		}
 		if (index == 0)
 			s_androidTouch.fingers[0] = s_androidTouch.fingers[1];
@@ -392,17 +431,20 @@ void androidTouchUp(const SDL_TouchFingerEvent &event, bool canceled)
 		s_androidTouch.singleSuppressed = true;
 		s_androidTouch.singleMoved = true;
 		s_androidTouch.singleLeftDown = false;
+		s_androidTouch.singleRightDown = false;
 		return;
 	}
 
 	const bool suppressed = s_androidTouch.singleSuppressed;
 	const bool leftDown = s_androidTouch.singleLeftDown;
+	const bool rightDown = s_androidTouch.singleRightDown;
 	const bool moved = s_androidTouch.singleMoved;
 	s_androidTouch.count = 0;
 	s_androidTouch.fingers[0] = AndroidTouchFinger();
 	s_androidTouch.fingers[1] = AndroidTouchFinger();
 	s_androidTouch.singleSuppressed = false;
 	s_androidTouch.singleLeftDown = false;
+	s_androidTouch.singleRightDown = false;
 	s_androidTouch.singleMoved = false;
 	if (suppressed)
 		return;
@@ -410,6 +452,12 @@ void androidTouchUp(const SDL_TouchFingerEvent &event, bool canceled)
 	{
 		androidTouchEmitMotion(x, y);
 		androidTouchEmitButton(SDL_BUTTON_LEFT, false, 1, x, y);
+		return;
+	}
+	if (rightDown)
+	{
+		androidTouchEmitMotion(x, y);
+		androidTouchEmitButton(SDL_BUTTON_RIGHT, false, 1, x, y);
 		return;
 	}
 	if (!moved && !canceled)
