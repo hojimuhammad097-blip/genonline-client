@@ -28,6 +28,8 @@
 
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
+#include <cstdio>
+
 #include "Common/FramePacer.h"
 #include "Common/GameType.h"
 #include "Common/GameEngine.h"
@@ -127,6 +129,10 @@ void LookAtTranslator::stopScrolling()
 //-----------------------------------------------------------------------------
 Bool LookAtTranslator::canScrollAtScreenEdge() const
 {
+#if defined(__ANDROID__)
+	// GenOnline @feature arcticdolphin 24/12/2026 Never on a touchscreen: a finger rests nowhere and no release clears an edge scroll.
+	return false;
+#else
 	if (!TheMouse->isCursorCaptured())
 		return false;
 
@@ -142,6 +148,42 @@ Bool LookAtTranslator::canScrollAtScreenEdge() const
 	}
 
 	return true;
+#endif
+}
+
+//-----------------------------------------------------------------------------
+// GenOnline @feature arcticdolphin 24/12/2026
+void LookAtTranslator::cancelScrolling()
+{
+	if (m_isScrolling)
+		stopScrolling();
+}
+
+Bool LookAtTranslator::isPointerScrollActive() const
+{
+	return m_isScrolling && (m_scrollType == SCROLL_RMB || m_scrollType == SCROLL_SCREENEDGE);
+}
+
+const char *LookAtTranslator::getCameraModeDebugText() const
+{
+	static char buf[160];
+	const char *scrollName = "none";
+	switch (m_scrollType)
+	{
+		case SCROLL_NONE:				scrollName = "none";      break;
+		case SCROLL_RMB:				scrollName = "RMB";       break;
+		case SCROLL_KEY:				scrollName = "KEY";       break;
+		case SCROLL_SCREENEDGE:		scrollName = "EDGE";      break;
+	}
+	snprintf(buf, sizeof(buf), "%s%s%s%s%s anchor %d,%d cur %d,%d lock%d",
+					 m_isScrolling ? scrollName : "-",
+					 m_isRotating ? " ROT" : "",
+					 m_isPitching ? " PITCH" : "",
+					 m_isPitchingToDefault ? " PITCHDEF" : "",
+					 m_isChangingFOV ? " FOV" : "",
+					 m_anchor.x, m_anchor.y, m_currentPos.x, m_currentPos.y,
+					 (TheTacticalView && TheTacticalView->isMouseLocked()) ? 1 : 0);
+	return buf;
 }
 
 //-----------------------------------------------------------------------------

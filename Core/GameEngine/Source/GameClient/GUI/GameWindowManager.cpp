@@ -980,6 +980,49 @@ WinInputReturnCode GameWindowManager::winProcessKey( UnsignedByte key,
 //-------------------------------------------------------------------------------------------------
 /** Process a single mouse event through the window system */
 //-------------------------------------------------------------------------------------------------
+//-------------------------------------------------------------------------------------------------
+// GenOnline @feature arcticdolphin 24/12/2026 Answer, without sending anything, which window a mouse press
+// at these coordinates belongs to. NULL means the press belongs to the game world.
+//-------------------------------------------------------------------------------------------------
+GameWindow *GameWindowManager::getWindowForInputAt( Int x, Int y )
+{
+	ICoord2D mousePos;
+	mousePos.x = x;
+	mousePos.y = y;
+
+	if( m_mouseCaptor )
+		return m_mouseCaptor->winPointInChild( x, y );
+
+	if( m_grabWindow )
+		return m_grabWindow;
+
+	GameWindow *toolTipWindow = nullptr;
+	GameWindow *window = nullptr;
+
+	if( m_modalHead && m_modalHead->window )
+	{
+		window = m_modalHead->window->winPointInChild( x, y );
+	}
+	else
+	{
+		window = findWindowUnderMouse( toolTipWindow, &mousePos, WIN_STATUS_ABOVE, WIN_STATUS_HIDDEN );
+		if( window == nullptr )
+			window = findWindowUnderMouse( toolTipWindow, &mousePos, WIN_STATUS_NONE, WIN_STATUS_ABOVE | WIN_STATUS_BELOW | WIN_STATUS_HIDDEN );
+		if( window == nullptr )
+			window = findWindowUnderMouse( toolTipWindow, &mousePos, WIN_STATUS_BELOW, WIN_STATUS_HIDDEN );
+	}
+
+	if( window && BitIsSet( window->m_status, WIN_STATUS_NO_INPUT ) )
+	{
+		if( window->winGetParent() && BitIsSet( window->winGetParent()->winGetInstanceData()->getStyle(), GWS_COMBO_BOX ) )
+			window = window->winGetParent();
+		else
+			window = nullptr;
+	}
+
+	return window;
+}
+
 WinInputReturnCode GameWindowManager::winProcessMouseEvent( GameWindowMessage msg,
 																														ICoord2D *mousePos,
 																														void *data )

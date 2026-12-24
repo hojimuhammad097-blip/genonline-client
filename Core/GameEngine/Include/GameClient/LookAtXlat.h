@@ -69,6 +69,11 @@ public:
 
 	void resetModes(); //Used when disabling input, so when we reenable it we aren't stuck in a mode.
 
+	// GenOnline @feature arcticdolphin 24/12/2026 Stop a camera scroll that only a held pointer can justify.
+	void cancelScrolling();
+	Bool isPointerScrollActive() const;
+	const char *getCameraModeDebugText() const;
+
 private:
 	enum
 	{

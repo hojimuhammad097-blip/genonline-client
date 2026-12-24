@@ -1068,6 +1068,9 @@ InGameUI::InGameUI()
 	m_isSelecting = FALSE;
 	m_mouseMode = MOUSEMODE_DEFAULT;
 	m_mouseModeCursor = Mouse::ARROW;
+	m_touchAimKnown = FALSE;
+	m_touchAimValid = FALSE;
+	m_touchAimPoint.x = m_touchAimPoint.y = 0;
 	m_mousedOverDrawableID = INVALID_DRAWABLE_ID;
 
 	m_currentlyPlayingMovie.clear();
@@ -1570,6 +1573,15 @@ void InGameUI::setRadiusCursor(RadiusCursorType cursorType, const SpecialPowerTe
 //-------------------------------------------------------------------------------------------------
 void InGameUI::handleRadiusCursor()
 {
+#if defined(__ANDROID__)
+	// GenOnline @feature arcticdolphin 24/12/2026 Native aiming sends no position messages; re-assert the decal invariant.
+	if (m_touchAimKnown && m_pendingGUICommand != nullptr && m_curRadiusCursor.isEmpty())
+	{
+		setRadiusCursor(m_pendingGUICommand->getRadiusCursorType(),
+										m_pendingGUICommand->getSpecialPowerTemplate(),
+										m_pendingGUICommand->getWeaponSlot());
+	}
+#endif
 	if (!m_curRadiusCursor.isEmpty())
 	{
     if ( TheGlobalData->m_doubleClickAttackMove && m_duringDoubleClickAttackMoveGuardHintTimer > 0 )
@@ -1584,6 +1596,16 @@ void InGameUI::handleRadiusCursor()
 			Coord3D pos;
 			Bool hasPos = false;
 
+#if defined(__ANDROID__)
+			// GenOnline @feature arcticdolphin 24/12/2026 On touch use the explicitly reported aim point, not the stale mouse position.
+			const ICoord2D *aimPixel = &mouseIO->pos;
+			if( !m_touchAimKnown )
+				return;
+			aimPixel = &m_touchAimPoint;
+#else
+			const ICoord2D *aimPixel = &mouseIO->pos;
+#endif
+
 			//
 			// if the mouse is in the radar window, the position in the world is that which is
 			// represented by the radar, otherwise we use the mouse position itself transformed
@@ -1591,13 +1613,13 @@ void InGameUI::handleRadiusCursor()
 			//
 			if( rts::localPlayerHasRadar() )
 			{
-				hasPos = TheRadar->screenPixelToWorld( &mouseIO->pos, &pos );
+				hasPos = TheRadar->screenPixelToWorld( aimPixel, &pos );
 			}
 
 			if( !hasPos )
 			{
 				// if radar off, or point not on radar
-				hasPos = TheTacticalView->screenToTerrain( &mouseIO->pos, &pos );
+				hasPos = TheTacticalView->screenToTerrain( aimPixel, &pos );
 			}
 
 			if( hasPos )
@@ -1608,6 +1630,20 @@ void InGameUI::handleRadiusCursor()
     }
 
   }
+}
+
+//-------------------------------------------------------------------------------------------------
+// GenOnline @feature arcticdolphin 24/12/2026 Touch version of triggerDoubleClickAttackMoveGuardHint: caller knows the world point.
+//-------------------------------------------------------------------------------------------------
+void InGameUI::triggerTouchAttackMoveGuardHint(const Coord3D *worldPos)
+{
+	if( worldPos == nullptr )
+		return;
+
+	m_duringDoubleClickAttackMoveGuardHintStashedPosition = *worldPos;
+	m_duringDoubleClickAttackMoveGuardHintTimer = 11;
+
+	setRadiusCursor(RADIUSCURSOR_GUARD_AREA, nullptr, PRIMARY_WEAPON);
 }
 
 
@@ -1731,10 +1767,17 @@ void InGameUI::handleBuildPlacements()
 		}
 		else
 		{
+#if defined(__ANDROID__)
+			// GenOnline @feature arcticdolphin 24/12/2026 Use the reported touch aim point; draw nothing until a finger points.
+			if( !m_touchAimKnown )
+				return;
+			loc = m_touchAimPoint;
+#else
 			const MouseIO *mouseIO = TheMouse->getMouseStatus();
 
 			// location is the mouse position
 			loc = mouseIO->pos;
+#endif
 
 		}
 
@@ -3598,6 +3641,9 @@ void InGameUI::setGUICommand( const CommandButton *command )
 	// set the command
 	m_pendingGUICommand = command;
 
+	// GenOnline @feature arcticdolphin 24/12/2026 Arming a command forgets where the last one was aimed on touch.
+	clearTouchAimPoint();
+
 	// set the mouse cursor for commands that need a targeting or to normal with no command
 	if( command && BitIsSet( command->getOptions(), COMMAND_OPTION_NEED_TARGET ) && !command->isContextCommand() )
 	{
@@ -3605,9 +3651,13 @@ void InGameUI::setGUICommand( const CommandButton *command )
 		// the mouseoverhint code will take care of the cursor context, once the mouse leaves the panel
 		// but we will set the radius cursor here, so you can see it bleeding out from beneath the panel
 
+#if defined(__ANDROID__)
+		// GenOnline @feature arcticdolphin 24/12/2026 On touch the decal waits for createCommandHint / beginAiming.
+#else
 		setRadiusCursor(command->getRadiusCursorType(), //*****************************************************************
 										command->getSpecialPowerTemplate(),
 										command->getWeaponSlot());
+#endif
 	}
 	else
 	{
@@ -3620,6 +3670,17 @@ void InGameUI::setGUICommand( const CommandButton *command )
 
 	m_mouseModeCursor = TheMouse->getMouseCursor();
 
+}
+
+//-------------------------------------------------------------------------------------------------
+// GenOnline @feature arcticdolphin 24/12/2026 See the declaration comment.
+//-------------------------------------------------------------------------------------------------
+void InGameUI::setTouchAimPoint( Int x, Int y, Bool valid )
+{
+	m_touchAimKnown = TRUE;
+	m_touchAimValid = valid;
+	m_touchAimPoint.x = x;
+	m_touchAimPoint.y = y;
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -3666,7 +3727,11 @@ void InGameUI::placeBuildAvailable( const ThingTemplate *build, Drawable *buildD
 	{
 		// if building something, no radius cursor, thankew
 		setRadiusCursorNone();
+
+		// GenOnline @feature arcticdolphin 24/12/2026 No stale aim point: the ghost appears when a finger points, and there.
+		clearTouchAimPoint();
 	}
+
 
 	//
 	// if we're setting another place available, but we're somehow already in the placement
@@ -4208,6 +4273,44 @@ void InGameUI::postWindowDraw()
 //-------------------------------------------------------------------------------------------------
 void InGameUI::postDraw()
 {
+#if defined(__ANDROID__)
+	// GenOnline @feature arcticdolphin 24/12/2026 Targeting reticle for touch, where no system cursor carries validity.
+	if( m_mouseMode == MOUSEMODE_GUI_COMMAND && m_pendingGUICommand != nullptr && m_touchAimKnown )
+	{
+		const Bool needsATarget =
+			m_pendingGUICommand->isContextCommand() ||
+			m_pendingGUICommand->getCommandType() == GUI_COMMAND_SPECIAL_POWER ||
+			m_pendingGUICommand->getCommandType() == GUI_COMMAND_SPECIAL_POWER_FROM_SHORTCUT ||
+			BitIsSet( m_pendingGUICommand->getOptions(), COMMAND_OPTION_NEED_TARGET );
+
+		if( needsATarget )
+		{
+			const ICoord2D pos = m_touchAimPoint;
+			const Color mainColor = m_touchAimValid ? GameMakeColor( 80, 255, 80, 255 )
+																							: GameMakeColor( 255, 48, 48, 255 );
+			const Color dropColor = GameMakeColor( 0, 0, 0, 255 );
+			const Int r = 22;
+			const Int gap = 8;
+			const Real lineW = 2.0f;
+
+			TheDisplay->drawOpenRect( pos.x - r - 1, pos.y - r - 1, r * 2 + 3, r * 2 + 3, lineW, dropColor );
+			TheDisplay->drawOpenRect( pos.x - r, pos.y - r, r * 2 + 1, r * 2 + 1, lineW, mainColor );
+
+			if( m_touchAimValid )
+			{
+				TheDisplay->drawLine( pos.x, pos.y - r, pos.x, pos.y - gap, lineW, mainColor );
+				TheDisplay->drawLine( pos.x, pos.y + gap, pos.x, pos.y + r, lineW, mainColor );
+				TheDisplay->drawLine( pos.x - r, pos.y, pos.x - gap, pos.y, lineW, mainColor );
+				TheDisplay->drawLine( pos.x + gap, pos.y, pos.x + r, pos.y, lineW, mainColor );
+			}
+			else
+			{
+				TheDisplay->drawLine( pos.x - r, pos.y - r, pos.x + r, pos.y + r, lineW, mainColor );
+				TheDisplay->drawLine( pos.x + r, pos.y - r, pos.x - r, pos.y + r, lineW, mainColor );
+			}
+		}
+	}
+#endif
 
 	// render our display strings for the messages if on
 	if( m_messagesOn )

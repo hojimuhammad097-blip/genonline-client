@@ -980,11 +980,22 @@ protected:
 
 	WindowLayout *m_buildToolTipLayout;										///< The window that will slide on/display tooltips
 	Bool m_showBuildToolTipLayout;											///< every frame we test to see if we are going to continue showing this or not.
+	// GenOnline @feature arcticdolphin 24/12/2026 Touch hold point, hit-tested each frame so widget rebuilds cannot invalidate it.
+	Bool m_touchHoldActive;
+	ICoord2D m_touchHoldPoint;
 public:
 	void showBuildTooltipLayout( GameWindow *cmdButton );
 	void hideBuildTooltipLayout();
 	void deleteBuildTooltipLayout();
 	Bool getShowBuildTooltipLayout(){return m_showBuildToolTipLayout;	}
+	// GenOnline @feature arcticdolphin 24/12/2026 Keeps a held button's description alive for touch input.
+	void setTouchHoldPoint( Int x, Int y, Bool held )
+	{
+		m_touchHoldActive = held;
+		m_touchHoldPoint.x = x;
+		m_touchHoldPoint.y = y;
+	}
+	Bool isBuildTooltipLayoutVisible() const;	///< the command description popup is on screen
 	void populateBuildTooltipLayout( const CommandButton *commandButton, GameWindow *tooltipWin = nullptr );
 	void repopulateBuildTooltipLayout();
 private:

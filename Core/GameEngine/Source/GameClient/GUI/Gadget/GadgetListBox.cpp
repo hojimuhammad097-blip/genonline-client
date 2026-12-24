@@ -729,6 +729,54 @@ static Int addEntry( UnicodeString *string, Int color, Int row, Int column, Game
 // PUBLIC FUNCTIONS ///////////////////////////////////////////////////////////
 ///////////////////////////////////////////////////////////////////////////////
 
+// GadgetListBoxTouchScroll ===================================================
+// GenOnline @feature arcticdolphin 24/12/2026 Scroll a list box by dragging a finger through it.
+//=============================================================================
+static GameWindow *s_touchScrollWindow = nullptr;
+static Int s_touchScrollAnchorY = 0;
+static Int s_touchScrollAnchorPos = 0;
+
+void GadgetListBoxTouchScrollBegin( GameWindow *listbox, Int y )
+{
+	ListboxData *list = listbox ? (ListboxData *)listbox->winGetUserData() : nullptr;
+	s_touchScrollWindow = list ? listbox : nullptr;
+	s_touchScrollAnchorY = y;
+	s_touchScrollAnchorPos = list ? list->displayPos : 0;
+}
+
+void GadgetListBoxTouchScrollMove( GameWindow *listbox, Int y )
+{
+	if( listbox == nullptr || listbox != s_touchScrollWindow )
+		return;
+	ListboxData *list = (ListboxData *)listbox->winGetUserData();
+	if( list == nullptr || list->endPos <= 0 )
+		return;
+
+	Int maxPos = list->totalHeight - list->displayHeight + 1;
+	if( maxPos < 0 )
+		maxPos = 0;
+	Int pos = s_touchScrollAnchorPos - ( y - s_touchScrollAnchorY );
+	if( pos < 0 )
+		pos = 0;
+	if( pos > maxPos )
+		pos = maxPos;
+	if( pos == list->displayPos )
+		return;
+	list->displayPos = pos;
+
+	adjustDisplay( listbox, 0, FALSE );
+	if( list->slider != nullptr )
+	{
+		SliderData *sData = (SliderData *)list->slider->winGetUserData();
+		TheWindowManager->winSendSystemMsg( list->slider, GSM_SET_SLIDER, ( sData->maxVal - list->displayPos ), 0 );
+	}
+}
+
+void GadgetListBoxTouchScrollEnd()
+{
+	s_touchScrollWindow = nullptr;
+}
+
 // GadgetListBoxInput =========================================================
 /** Handle input for list box */
 //=============================================================================

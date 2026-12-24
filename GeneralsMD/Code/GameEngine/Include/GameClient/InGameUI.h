@@ -490,6 +490,10 @@ public:  // ********************************************************************
 	virtual void setRadiusCursor(RadiusCursorType r, const SpecialPowerTemplate* sp, WeaponSlotType wslot);
 	virtual void setRadiusCursorNone() { setRadiusCursor(RADIUSCURSOR_NONE, nullptr, PRIMARY_WEAPON); }
 
+	// GenOnline @feature arcticdolphin 24/12/2026 Where a finger is aiming and whether the armed command accepts it.
+	void setTouchAimPoint( Int x, Int y, Bool valid );
+	void clearTouchAimPoint() { m_touchAimKnown = FALSE; m_touchAimValid = FALSE; }
+
 	virtual void setInputEnabled( Bool enable );										///< Set the input enabled or disabled
 	virtual Bool getInputEnabled() { return m_inputEnabled; }	///< Get the current input status
 
@@ -671,6 +675,8 @@ public:
 	void unregisterWindowLayout(WindowLayout *layout); // stop updates for this layout
 
   void triggerDoubleClickAttackMoveGuardHint();
+	// GenOnline @feature arcticdolphin 24/12/2026 Touch version of the above: uses the ordered world point and creates the radius decal.
+	void triggerTouchAttackMoveGuardHint(const Coord3D *worldPos);
 
 #if defined(GENONLINE)
   void drawObserverNotifications(Int& x, Int& y);
@@ -1060,6 +1066,10 @@ protected:
 	Bool												m_isSelecting;
 	MouseMode										m_mouseMode;
 	Int													m_mouseModeCursor;
+	// GenOnline @feature arcticdolphin 24/12/2026 Explicit touch aim point; unlike a mouse position there is no pointer between gestures.
+	Bool												m_touchAimKnown;
+	Bool												m_touchAimValid;
+	ICoord2D										m_touchAimPoint;
 	DrawableID									m_mousedOverDrawableID;
 	Coord2D											m_scrollAmt;
 	Bool												m_isQuitMenuVisible;

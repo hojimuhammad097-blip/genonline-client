@@ -888,6 +888,8 @@ ControlBar::ControlBar()
 	m_observedPlayer = nullptr;
 	m_buildToolTipLayout = nullptr;
 	m_showBuildToolTipLayout = FALSE;
+	m_touchHoldActive = FALSE;
+	m_touchHoldPoint.x = m_touchHoldPoint.y = 0;
 
 	m_animateDownWin1Pos.x = m_animateDownWin1Pos.y = 0;
 	m_animateDownWin1Size.x = m_animateDownWin1Size.y = 0;
@@ -1446,6 +1448,19 @@ void ControlBar::update()
 		}
 
 
+
+	// GenOnline @feature arcticdolphin 24/12/2026 A finger held on a command button keeps its description alive.
+	if (m_touchHoldActive && TheInGameUI && !TheInGameUI->areTooltipsDisabled() && TheWindowManager)
+	{
+		GameWindow *held = TheWindowManager->getWindowUnderCursor(m_touchHoldPoint.x, m_touchHoldPoint.y);
+		if (held != nullptr && !BitIsSet(held->winGetStyle(), GWS_PUSH_BUTTON))
+			held = held->winPointInChild(m_touchHoldPoint.x, m_touchHoldPoint.y, TRUE);
+		if (held != nullptr && BitIsSet(held->winGetStyle(), GWS_PUSH_BUTTON))
+		{
+			showBuildTooltipLayout(held);
+			m_showBuildToolTipLayout = TRUE;
+		}
+	}
 
 	if( !m_buildToolTipLayout->isHidden())
 	{

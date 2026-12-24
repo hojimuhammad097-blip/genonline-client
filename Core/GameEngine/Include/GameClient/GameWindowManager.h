@@ -252,6 +252,8 @@ public:
 	virtual Int winSetFocus( GameWindow *window );  ///< set this window as has focus
 	virtual void winSetGrabWindow( GameWindow *window );  ///< set the grab window
 	virtual GameWindow *winGetGrabWindow();  ///< who is currently 'held' by mouse
+	// GenOnline @feature arcticdolphin 24/12/2026 The window a mouse press at (x,y) would actually be routed to, or NULL for the battlefield.
+	virtual GameWindow *getWindowForInputAt( Int x, Int y );
 	virtual void winSetLoneWindow( GameWindow *window );  ///< set the open window
 #if defined(GENONLINE)
 	GameWindow *winGetLoneWindow() const { return m_loneWindow; }  ///< the combo box whose list is open, if any

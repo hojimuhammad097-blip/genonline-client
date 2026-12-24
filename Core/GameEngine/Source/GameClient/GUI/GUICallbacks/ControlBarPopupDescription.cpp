@@ -125,6 +125,13 @@ void ControlBarPopupDescriptionUpdateFunc( WindowLayout *layout, void *param )
 }
 
 // ---------------------------------------------------------------------------------------
+// GenOnline @feature arcticdolphin 24/12/2026 Lets touch input tell a hold that was read from one that was not.
+Bool ControlBar::isBuildTooltipLayoutVisible() const
+{
+	return m_buildToolTipLayout != nullptr && !m_buildToolTipLayout->isHidden();
+}
+
+// ---------------------------------------------------------------------------------------
 void ControlBar::showBuildTooltipLayout( GameWindow *cmdButton )
 {
 	if (TheInGameUI->areTooltipsDisabled() 	|| TheScriptEngine->isGameEnding())

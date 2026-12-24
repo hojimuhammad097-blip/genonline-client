@@ -505,6 +505,21 @@ void SDL3Mouse::addSDL3WheelEvent(const SDL_MouseWheelEvent &event)
 	pushEvent(io);
 }
 
+#if defined(__ANDROID__)
+// GenOnline @feature arcticdolphin 24/12/2026 Native touch input drives the message stream directly, so this object must not
+// inject a per-frame position from its own stale mouse state.
+void SDL3Mouse::createStreamMessages()
+{
+}
+
+// GenOnline @feature arcticdolphin 24/12/2026 Updates the position preview drawing reads, without emitting a message.
+void SDL3Mouse::setTouchCursorPos(Int x, Int y)
+{
+	m_currMouse.pos.x = x;
+	m_currMouse.pos.y = y;
+}
+#endif
+
 const Image *SDL3Mouse::getCursorImage(MouseCursor cursor)
 {
 	if (cursor <= NONE || cursor >= NUM_MOUSE_CURSORS || TheMappedImageCollection == nullptr)

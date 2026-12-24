@@ -46,6 +46,13 @@ public:
 	void addSDL3ButtonEvent(const SDL_MouseButtonEvent &event);
 	void addSDL3WheelEvent(const SDL_MouseWheelEvent &event);
 
+#if defined(__ANDROID__)
+	// GenOnline @feature arcticdolphin 24/12/2026 Native touch drives the message stream directly; no per-frame stale position heartbeat.
+	virtual void createStreamMessages() override;
+	// GenOnline @feature arcticdolphin 24/12/2026 Where the last finger touched, for preview drawing only.
+	void setTouchCursorPos(Int x, Int y);
+#endif
+
 protected:
 	virtual void capture() override;
 	virtual void releaseCapture() override;

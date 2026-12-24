@@ -35,11 +35,13 @@
 #include "WWLib/GgcRuntimeFlags.h"
 #include "GameClient/Display.h"
 #include "GameClient/Gadget.h"
+#include "GameClient/GadgetListBox.h"
 #include "GameClient/GameWindow.h"
 #include "GameClient/GameWindowManager.h"
 #include "GameClient/HeaderTemplate.h"
 #include "GameClient/InGameUI.h"
 #include "GameClient/Keyboard.h"
+#include "GameClient/LookAtXlat.h"
 #include "GameClient/Mouse.h"
 #include "GameClient/ParticleSys.h"
 #include "GameClient/Shell.h"
@@ -59,6 +61,7 @@
 #endif
 #include "SDL3Device/GameClient/SDL3Keyboard.h"
 #include "SDL3Device/GameClient/SDL3Mouse.h"
+#include "SDL3Device/GameClient/TouchInput.h"
 #include "Common/BIGFileSystem.h"
 #include "StdDevice/Common/StdLocalFileSystem.h"
 #if defined(_WIN32)
@@ -103,386 +106,735 @@ static bool SDLCALL androidLifecycleWatcher(void *userdata, SDL_Event *event)
 
 namespace
 {
-struct AndroidTouchFinger
-{
-	SDL_FingerID id = 0;
-	float x = 0.0f;
-	float y = 0.0f;
-	bool active = false;
-};
+// GenOnline @feature arcticdolphin 24/12/2026 Native touch input ported from GeneralsZH-Android v1.4.3.
+// Gestures below the message-stream boundary are resolved natively (TouchInput); camera and list scrolling
+// go straight to the game; only selection boxes, placement and UI presses use raw mouse messages.
 
-struct AndroidTouchGesture
+struct TouchState
 {
-	AndroidTouchFinger fingers[2];
-	Int count = 0;
-	Uint32 windowID = 0;
-	float pressX = 0.0f;
-	float pressY = 0.0f;
-	float lastX = 0.0f;
-	float lastY = 0.0f;
-	float scrollAccum = 0.0f;
-	float dualStartX = 0.0f;
-	float dualStartY = 0.0f;
-	float dualLastX = 0.0f;
-	float dualLastY = 0.0f;
-	bool singleMoved = false;
-	bool singleLeftDown = false;
-	bool singleRightDown = false;
-	bool singleSuppressed = false;
-	bool dualMoved = false;
-	bool dualLeftDown = false;
-	bool dualRightDown = false;
+	enum Phase
+	{
+		IDLE,
+		PENDING,
+		PANNING,
+		TWOFINGER,
+		MOMENTUM,
+		PLACING,
+		SELECTING,
+		TARGETING,
+		LIST_SCROLL,
+		UI_PRESS
+	};
+
+	Phase phase = IDLE;
+	SDL_FingerID finger1 = 0;
+	SDL_FingerID finger2 = 0;
+	float downX = 0.0f, downY = 0.0f;
+	float lastX = 0.0f, lastY = 0.0f;
+	Uint64 downTicks = 0;
+	GameWindow *listBox = nullptr;
+	Bool deferredPress = FALSE;
+
+	float panLastPxX = 0.0f, panLastPxY = 0.0f;
+	float panVelX = 0.0f, panVelY = 0.0f;
+	float momentumX = 0.0f, momentumY = 0.0f;
+	Uint64 momentumLastNs = 0;
+
+	static const int PAN_SAMPLES = 16;
+	float panSampleX[PAN_SAMPLES] = {};
+	float panSampleY[PAN_SAMPLES] = {};
+	Uint64 panSampleNs[PAN_SAMPLES] = {};
+	int panSampleCount = 0;
+	int panSampleNext = 0;
+
+	float f1px = 0.0f, f1py = 0.0f, f2px = 0.0f, f2py = 0.0f;
+	float twoCentroidLastX = 0.0f, twoCentroidLastY = 0.0f;
+	float twoDistLastPx = 0.0f;
+	float twoAngleLastRad = 0.0f;
+	float twoTwistAccumRad = 0.0f;
+	Bool twoRotateArmed = FALSE;
+	float twoDownX1 = 0.0f, twoDownY1 = 0.0f, twoDownX2 = 0.0f, twoDownY2 = 0.0f;
+
+	bool hasLastTap = false;
 	Uint64 lastTapTicks = 0;
-	float lastTapX = 0.0f;
-	float lastTapY = 0.0f;
-	Int tapClicks = 0;
+	float lastTapX = 0.0f, lastTapY = 0.0f;
 };
 
-AndroidTouchGesture s_androidTouch;
+TouchState s_touch;
 
-SDL3Mouse *androidTouchMouse()
-{
-	if (TheMouse == nullptr || (TheGlobalData != nullptr && TheGlobalData->m_headless))
-		return nullptr;
-	return static_cast<SDL3Mouse *>(TheMouse);
-}
+const Uint64 LONG_PRESS_MS = 600;
+const Uint64 SELECT_HOLD_MS = 250;
+const float TAP_DEAD_ZONE_PX = 16.0f;
+const Uint64 DOUBLE_TAP_MS = 350;
+const float DOUBLE_TAP_DIST_PX = 40.0f;
+const float TWO_FINGER_TAP_MAX_PX = 24.0f;
+const float MOMENTUM_MIN_START_PX_PER_SEC = 120.0f;
+const float MOMENTUM_STOP_PX_PER_SEC = 30.0f;
+const float MOMENTUM_FRICTION_PER_60TH = 0.92f;
+const Uint64 PAN_VELOCITY_WINDOW_NS = 80000000;
+const Uint64 PAN_REST_BEFORE_LIFT_NS = 100000000;
+const float ZOOM_PX_PER_TICK = 40.0f;
+const float ZOOM_HEIGHT_PER_PIXEL = (float)View::ZoomHeightPerSecond / ZOOM_PX_PER_TICK;
+const float PAN_PROJECT_MIN_PX = 16.0f;
+const float TWO_FINGER_TWIST_ARM_RAD = 0.14f;
+const float TOUCH_PI = 3.14159265358979323846f;
 
-void androidTouchEmitMotion(float x, float y)
+void touchMapToGame(SDL_Window *window, const SDL_TouchFingerEvent &event, float *px, float *py)
 {
-	SDL3Mouse *mouse = androidTouchMouse();
-	if (mouse == nullptr)
-		return;
-	SDL_MouseMotionEvent motion{};
-	motion.type = SDL_EVENT_MOUSE_MOTION;
-	motion.timestamp = SDL_GetTicksNS();
-	motion.windowID = s_androidTouch.windowID;
-	motion.which = 0;
-	motion.x = x;
-	motion.y = y;
-	mouse->addSDL3MotionEvent(motion);
-}
-
-void androidTouchEmitButton(Uint8 button, bool down, Int clicks, float x, float y)
-{
-	SDL3Mouse *mouse = androidTouchMouse();
-	if (mouse == nullptr)
-		return;
-	SDL_MouseButtonEvent press{};
-	press.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
-	press.timestamp = SDL_GetTicksNS();
-	press.windowID = s_androidTouch.windowID;
-	press.which = 0;
-	press.button = button;
-	press.down = down;
-	press.clicks = static_cast<Uint8>(clicks);
-	press.x = x;
-	press.y = y;
-	mouse->addSDL3ButtonEvent(press);
-}
-
-void androidTouchEmitWheel(Sint32 notch, float x, float y)
-{
-	SDL3Mouse *mouse = androidTouchMouse();
-	if (mouse == nullptr)
-		return;
-	SDL_MouseWheelEvent wheel{};
-	wheel.type = SDL_EVENT_MOUSE_WHEEL;
-	wheel.timestamp = SDL_GetTicksNS();
-	wheel.windowID = s_androidTouch.windowID;
-	wheel.which = 0;
-	wheel.x = 0.0f;
-	wheel.y = static_cast<float>(notch);
-	wheel.mouse_x = x;
-	wheel.mouse_y = y;
-	wheel.direction = SDL_MOUSEWHEEL_NORMAL;
-	mouse->addSDL3WheelEvent(wheel);
-}
-
-void androidTouchMapFinger(const SDL_TouchFingerEvent &event, float *x, float *y)
-{
-	SDL_Window *window = SDL_GetWindowFromID(event.windowID);
-	if (window == nullptr)
-		window = TheSDL3Window;
-	int width = 0;
-	int height = 0;
+	int winW = 0, winH = 0;
 	if (window != nullptr)
-		SDL_GetWindowSize(window, &width, &height);
-	if (width <= 0)
-		width = 1280;
-	if (height <= 0)
-		height = 720;
-	s_androidTouch.windowID = window != nullptr ? SDL_GetWindowID(window) : event.windowID;
-	*x = event.x * static_cast<float>(width);
-	*y = event.y * static_cast<float>(height);
-}
-
-float androidTouchThreshold()
-{
-	return 16.0f;
-}
-
-void androidTouchTap(float x, float y)
-{
-	Uint64 now = SDL_GetTicks();
-	float dx = x - s_androidTouch.lastTapX;
-	float dy = y - s_androidTouch.lastTapY;
-	if (now - s_androidTouch.lastTapTicks <= 400 && dx * dx + dy * dy <= 64.0f * 64.0f)
-		++s_androidTouch.tapClicks;
+		SDL_GetWindowSize(window, &winW, &winH);
+	if (TheDisplay != nullptr && TheDisplay->getWidth() > 0 && TheDisplay->getHeight() > 0)
+	{
+		*px = event.x * (float)TheDisplay->getWidth();
+		*py = event.y * (float)TheDisplay->getHeight();
+	}
 	else
-		s_androidTouch.tapClicks = 1;
-	s_androidTouch.lastTapTicks = now;
-	s_androidTouch.lastTapX = x;
-	s_androidTouch.lastTapY = y;
-	androidTouchEmitMotion(x, y);
-	androidTouchEmitButton(SDL_BUTTON_LEFT, true, s_androidTouch.tapClicks, x, y);
-	androidTouchEmitButton(SDL_BUTTON_LEFT, false, 1, x, y);
+	{
+		*px = event.x * (float)(winW > 0 ? winW : 1280);
+		*py = event.y * (float)(winH > 0 ? winH : 720);
+	}
 }
 
-void androidTouchDown(const SDL_TouchFingerEvent &event)
+static Bool gxScriptOwnsCamera(void)
 {
-	float x = 0.0f;
-	float y = 0.0f;
-	androidTouchMapFinger(event, &x, &y);
-	if (s_androidTouch.count == 0)
-	{
-		s_androidTouch.fingers[0] = { event.fingerID, x, y, true };
-		s_androidTouch.count = 1;
-		s_androidTouch.pressX = s_androidTouch.lastX = x;
-		s_androidTouch.pressY = s_androidTouch.lastY = y;
-		s_androidTouch.scrollAccum = 0.0f;
-		s_androidTouch.singleMoved = false;
-		s_androidTouch.singleLeftDown = false;
-		s_androidTouch.singleRightDown = false;
-		s_androidTouch.singleSuppressed = false;
-		s_androidTouch.dualMoved = false;
-		s_androidTouch.dualLeftDown = false;
-		s_androidTouch.dualRightDown = false;
-		androidTouchEmitMotion(x, y);
+	if (!TheTacticalView)
+		return FALSE;
+	if (TheInGameUI != NULL && !TheInGameUI->getInputEnabled())
+		return TRUE;
+	if (!TheTacticalView->isCameraMovementFinished())
+		return TRUE;
+	if (TheTacticalView->getCameraLock() != INVALID_ID)
+		return TRUE;
+	return TheTacticalView->getCameraLockDrawable() != NULL;
+}
+
+void applyCameraPan(float fromPxX, float fromPxY, float toPxX, float toPxY)
+{
+	if (!TheTacticalView)
 		return;
-	}
-	if (s_androidTouch.count == 1)
-	{
-		if (s_androidTouch.fingers[0].id == event.fingerID)
-			return;
-		if (s_androidTouch.singleLeftDown)
-		{
-			androidTouchEmitButton(SDL_BUTTON_LEFT, false, 1, s_androidTouch.fingers[0].x, s_androidTouch.fingers[0].y);
-			s_androidTouch.singleLeftDown = false;
-		}
-		if (s_androidTouch.singleRightDown)
-		{
-			androidTouchEmitButton(SDL_BUTTON_RIGHT, false, 1, s_androidTouch.fingers[0].x, s_androidTouch.fingers[0].y);
-			s_androidTouch.singleRightDown = false;
-		}
-		s_androidTouch.fingers[1] = { event.fingerID, x, y, true };
-		s_androidTouch.count = 2;
-		s_androidTouch.singleSuppressed = true;
-		float centerX = (s_androidTouch.fingers[0].x + s_androidTouch.fingers[1].x) * 0.5f;
-		float centerY = (s_androidTouch.fingers[0].y + s_androidTouch.fingers[1].y) * 0.5f;
-		s_androidTouch.dualStartX = s_androidTouch.dualLastX = centerX;
-		s_androidTouch.dualStartY = s_androidTouch.dualLastY = centerY;
-		s_androidTouch.dualMoved = false;
-		s_androidTouch.dualLeftDown = false;
-		s_androidTouch.dualRightDown = false;
-		const bool shellActive = TheShell != nullptr && TheShell->isShellActive();
-		if (shellActive)
-		{
-			androidTouchEmitMotion(centerX, centerY);
-			androidTouchEmitButton(SDL_BUTTON_RIGHT, true, 1, centerX, centerY);
-			s_androidTouch.dualRightDown = true;
-		}
-	}
+	if (TheShell && TheShell->isShellActive())
+		return;
+	if (gxScriptOwnsCamera())
+		return;
+
+	const float stepX = toPxX - fromPxX;
+	const float stepY = toPxY - fromPxY;
+	const float stepLen = SDL_max(SDL_fabsf(stepX), SDL_fabsf(stepY));
+	if (stepLen <= 0.0f)
+		return;
+	const float stretch = (stepLen < PAN_PROJECT_MIN_PX) ? (PAN_PROJECT_MIN_PX / stepLen) : 1.0f;
+	ICoord2D fromScreen, toScreen;
+	fromScreen.x = (Int)SDL_lroundf(fromPxX);
+	fromScreen.y = (Int)SDL_lroundf(fromPxY);
+	toScreen.x = (Int)SDL_lroundf(fromPxX + stepX * stretch);
+	toScreen.y = (Int)SDL_lroundf(fromPxY + stepY * stretch);
+
+	Coord3D worldFrom, worldTo;
+	const Bool fromOk = TheTacticalView->screenToTerrain(&fromScreen, &worldFrom);
+	const Bool toOk = TheTacticalView->screenToTerrain(&toScreen, &worldTo);
+	if (!fromOk || !toOk)
+		return;
+
+	Coord3D pos = TheTacticalView->getPosition();
+	pos.x += (worldFrom.x - worldTo.x) / stretch;
+	pos.y += (worldFrom.y - worldTo.y) / stretch;
+	TheTacticalView->userSetPosition(pos);
+	TheTacticalView->forceRedraw();
 }
 
-void androidTouchMotion(const SDL_TouchFingerEvent &event)
+void applyCameraZoom(float distDeltaPx)
 {
-	float x = 0.0f;
-	float y = 0.0f;
-	androidTouchMapFinger(event, &x, &y);
-	Int index = -1;
-	for (Int i = 0; i < s_androidTouch.count; ++i)
+	if (!TheTacticalView || distDeltaPx == 0.0f)
+		return;
+	if (TheShell && TheShell->isShellActive())
+		return;
+	if (gxScriptOwnsCamera())
+		return;
+	const Real zoomDelta = -distDeltaPx * ZOOM_HEIGHT_PER_PIXEL;
+	TheTacticalView->userZoom(zoomDelta);
+}
+
+void applyCameraRotate(float deltaRad)
+{
+	if (!TheTacticalView || deltaRad == 0.0f)
+		return;
+	if (TheShell && TheShell->isShellActive())
+		return;
+	if (gxScriptOwnsCamera())
+		return;
+	TheTacticalView->userSetAngle(TheTacticalView->getAngle() + (Real)deltaRad);
+}
+
+ICoord2D touchPixel(float x, float y)
+{
+	ICoord2D p;
+	p.x = (Int)x;
+	p.y = (Int)y;
+	return p;
+}
+
+Bool isRealUiHit(GameWindow *hit)
+{
+	return hit != nullptr && BitIsSet(hit->winGetStyle(), GWS_PUSH_BUTTON);
+}
+
+Bool touchPointBelongsToUi(Real px, Real py)
+{
+	return TheWindowManager != nullptr &&
+	       TheWindowManager->getWindowForInputAt((Int)px, (Int)py) != nullptr;
+}
+
+GameWindow *listBoxAt(Real px, Real py)
+{
+	if (TheWindowManager == nullptr)
+		return nullptr;
+	for (GameWindow *w = TheWindowManager->getWindowUnderCursor((Int)px, (Int)py); w != nullptr; w = w->winGetParent())
 	{
-		if (s_androidTouch.fingers[i].id == event.fingerID)
-		{
-			index = i;
+		if (BitIsSet(w->winGetStyle(), GWS_SCROLL_LISTBOX))
+			return w;
+	}
+	return nullptr;
+}
+
+void pushMousePosition(float x, float y)
+{
+	if (!TheMessageStream)
+		return;
+	GameMessage *msg = TheMessageStream->appendMessage(GameMessage::MSG_RAW_MOUSE_POSITION);
+	msg->appendPixelArgument(touchPixel(x, y));
+	msg->appendIntegerArgument(TheKeyboard ? TheKeyboard->getModifierFlags() : 0);
+}
+
+void resetPanSamples()
+{
+	s_touch.panSampleCount = 0;
+	s_touch.panSampleNext = 0;
+}
+
+void recordPanSample(float x, float y, Uint64 ns)
+{
+	const int i = s_touch.panSampleNext;
+	s_touch.panSampleX[i] = x;
+	s_touch.panSampleY[i] = y;
+	s_touch.panSampleNs[i] = ns;
+	s_touch.panSampleNext = (i + 1) % TouchState::PAN_SAMPLES;
+	if (s_touch.panSampleCount < TouchState::PAN_SAMPLES)
+		++s_touch.panSampleCount;
+}
+
+void panReleaseVelocity(Uint64 liftNs, float &velX, float &velY)
+{
+	velX = velY = 0.0f;
+	if (s_touch.panSampleCount < 2)
+		return;
+	const int n = TouchState::PAN_SAMPLES;
+	const int newest = (s_touch.panSampleNext - 1 + n) % n;
+	const Uint64 newestNs = s_touch.panSampleNs[newest];
+	if (liftNs > newestNs && liftNs - newestNs > PAN_REST_BEFORE_LIFT_NS)
+		return;
+	int oldest = newest;
+	for (int k = 1; k < s_touch.panSampleCount; ++k)
+	{
+		const int i = (newest - k + n) % n;
+		if (newestNs - s_touch.panSampleNs[i] > PAN_VELOCITY_WINDOW_NS)
 			break;
-		}
+		oldest = i;
 	}
-	if (index < 0)
+	if (oldest == newest)
 		return;
-	s_androidTouch.fingers[index].x = x;
-	s_androidTouch.fingers[index].y = y;
-
-	const bool shellActive = TheShell != nullptr && TheShell->isShellActive();
-
-	if (s_androidTouch.count == 2)
-	{
-		float centerX = (s_androidTouch.fingers[0].x + s_androidTouch.fingers[1].x) * 0.5f;
-		float centerY = (s_androidTouch.fingers[0].y + s_androidTouch.fingers[1].y) * 0.5f;
-		float dx = centerX - s_androidTouch.dualStartX;
-		float dy = centerY - s_androidTouch.dualStartY;
-		float threshold = androidTouchThreshold();
-		if (!s_androidTouch.dualMoved && dx * dx + dy * dy > threshold * threshold)
-		{
-			s_androidTouch.dualMoved = true;
-			if (!shellActive)
-			{
-				androidTouchEmitMotion(s_androidTouch.dualStartX, s_androidTouch.dualStartY);
-				androidTouchEmitButton(SDL_BUTTON_LEFT, true, 1, s_androidTouch.dualStartX, s_androidTouch.dualStartY);
-				s_androidTouch.dualLeftDown = true;
-			}
-		}
-		s_androidTouch.dualLastX = centerX;
-		s_androidTouch.dualLastY = centerY;
-		if (shellActive || s_androidTouch.dualLeftDown)
-			androidTouchEmitMotion(centerX, centerY);
+	const float dt = (float)(newestNs - s_touch.panSampleNs[oldest]) * 1.0e-9f;
+	if (dt <= 0.0f)
 		return;
-	}
-
-	if (s_androidTouch.count != 1 || s_androidTouch.singleSuppressed)
-		return;
-
-	float dx = x - s_androidTouch.pressX;
-	float dy = y - s_androidTouch.pressY;
-	float threshold = androidTouchThreshold();
-	if (shellActive)
-	{
-		androidTouchEmitMotion(x, y);
-		if (!s_androidTouch.singleMoved && dx * dx + dy * dy > threshold * threshold)
-		{
-			s_androidTouch.singleMoved = true;
-			s_androidTouch.scrollAccum = 0.0f;
-		}
-		if (s_androidTouch.singleMoved)
-		{
-			s_androidTouch.scrollAccum += s_androidTouch.lastY - y;
-			float step = 42.0f;
-			while (s_androidTouch.scrollAccum >= step)
-			{
-				androidTouchEmitWheel(-1, x, y);
-				s_androidTouch.scrollAccum -= step;
-			}
-			while (s_androidTouch.scrollAccum <= -step)
-			{
-				androidTouchEmitWheel(1, x, y);
-				s_androidTouch.scrollAccum += step;
-			}
-		}
-		s_androidTouch.lastX = x;
-		s_androidTouch.lastY = y;
-		return;
-	}
-
-	if (!s_androidTouch.singleMoved && dx * dx + dy * dy > threshold * threshold)
-	{
-		s_androidTouch.singleMoved = true;
-		androidTouchEmitMotion(s_androidTouch.pressX, s_androidTouch.pressY);
-		androidTouchEmitButton(SDL_BUTTON_RIGHT, true, 1, s_androidTouch.pressX, s_androidTouch.pressY);
-		s_androidTouch.singleRightDown = true;
-	}
-	if (s_androidTouch.singleMoved)
-		androidTouchEmitMotion(x, y);
-	s_androidTouch.lastX = x;
-	s_androidTouch.lastY = y;
+	velX = (s_touch.panSampleX[newest] - s_touch.panSampleX[oldest]) / dt;
+	velY = (s_touch.panSampleY[newest] - s_touch.panSampleY[oldest]) / dt;
 }
 
-void androidTouchUp(const SDL_TouchFingerEvent &event, bool canceled)
+void pushPointerGone()
 {
-	float x = 0.0f;
-	float y = 0.0f;
-	androidTouchMapFinger(event, &x, &y);
-	Int index = -1;
-	for (Int i = 0; i < s_androidTouch.count; ++i)
-	{
-		if (s_androidTouch.fingers[i].id == event.fingerID)
-		{
-			index = i;
-			break;
-		}
-	}
-	if (index < 0)
-		return;
-
-	if (s_androidTouch.count == 2)
-	{
-		const bool shellActive = TheShell != nullptr && TheShell->isShellActive();
-		if (s_androidTouch.dualRightDown)
-		{
-			androidTouchEmitMotion(s_androidTouch.dualLastX, s_androidTouch.dualLastY);
-			androidTouchEmitButton(SDL_BUTTON_RIGHT, false, 1, s_androidTouch.dualLastX, s_androidTouch.dualLastY);
-			s_androidTouch.dualRightDown = false;
-		}
-		if (s_androidTouch.dualLeftDown)
-		{
-			androidTouchEmitMotion(s_androidTouch.dualLastX, s_androidTouch.dualLastY);
-			androidTouchEmitButton(SDL_BUTTON_LEFT, false, 1, s_androidTouch.dualLastX, s_androidTouch.dualLastY);
-			s_androidTouch.dualLeftDown = false;
-		}
-		else if (!shellActive && !s_androidTouch.dualMoved && !canceled)
-		{
-			androidTouchEmitMotion(s_androidTouch.dualLastX, s_androidTouch.dualLastY);
-			androidTouchEmitButton(SDL_BUTTON_RIGHT, true, 1, s_androidTouch.dualLastX, s_androidTouch.dualLastY);
-			androidTouchEmitButton(SDL_BUTTON_RIGHT, false, 1, s_androidTouch.dualLastX, s_androidTouch.dualLastY);
-		}
-		if (index == 0)
-			s_androidTouch.fingers[0] = s_androidTouch.fingers[1];
-		s_androidTouch.fingers[1] = AndroidTouchFinger();
-		s_androidTouch.count = 1;
-		s_androidTouch.singleSuppressed = true;
-		s_androidTouch.singleMoved = true;
-		s_androidTouch.singleLeftDown = false;
-		s_androidTouch.singleRightDown = false;
-		return;
-	}
-
-	const bool suppressed = s_androidTouch.singleSuppressed;
-	const bool leftDown = s_androidTouch.singleLeftDown;
-	const bool rightDown = s_androidTouch.singleRightDown;
-	const bool moved = s_androidTouch.singleMoved;
-	s_androidTouch.count = 0;
-	s_androidTouch.fingers[0] = AndroidTouchFinger();
-	s_androidTouch.fingers[1] = AndroidTouchFinger();
-	s_androidTouch.singleSuppressed = false;
-	s_androidTouch.singleLeftDown = false;
-	s_androidTouch.singleRightDown = false;
-	s_androidTouch.singleMoved = false;
-	if (suppressed)
-		return;
-	if (leftDown)
-	{
-		androidTouchEmitMotion(x, y);
-		androidTouchEmitButton(SDL_BUTTON_LEFT, false, 1, x, y);
-		return;
-	}
-	if (rightDown)
-	{
-		androidTouchEmitMotion(x, y);
-		androidTouchEmitButton(SDL_BUTTON_RIGHT, false, 1, x, y);
-		return;
-	}
-	if (!moved && !canceled)
-		androidTouchTap(x, y);
+	pushMousePosition(-1.0f, -1.0f);
 }
 
-void androidTouchHandle(const SDL_TouchFingerEvent &event)
+void pushMouseButton(GameMessage::Type type, float x, float y)
 {
+	if (!TheMessageStream)
+		return;
+	GameMessage *msg = TheMessageStream->appendMessage(type);
+	msg->appendPixelArgument(touchPixel(x, y));
+	msg->appendIntegerArgument(TheKeyboard ? TheKeyboard->getModifierFlags() : 0);
+	msg->appendIntegerArgument((Int)SDL_GetTicks());
+}
+
+void enforceNoPointerScrollWithoutFinger()
+{
+	if (TheLookAtTranslator == nullptr)
+		return;
+	const Bool noFinger = (s_touch.phase == TouchState::IDLE || s_touch.phase == TouchState::MOMENTUM);
+	if (noFinger && TheLookAtTranslator->isPointerScrollActive())
+		TheLookAtTranslator->cancelScrolling();
+}
+
+void applyPendingCameraMotion()
+{
+	enforceNoPointerScrollWithoutFinger();
+
+	if (s_touch.phase == TouchState::PANNING)
+	{
+		applyCameraPan(s_touch.panLastPxX, s_touch.panLastPxY, s_touch.lastX, s_touch.lastY);
+		s_touch.panLastPxX = s_touch.lastX;
+		s_touch.panLastPxY = s_touch.lastY;
+	}
+	else if (s_touch.phase == TouchState::TWOFINGER)
+	{
+		const float cx = (s_touch.f1px + s_touch.f2px) * 0.5f;
+		const float cy = (s_touch.f1py + s_touch.f2py) * 0.5f;
+		applyCameraPan(s_touch.twoCentroidLastX, s_touch.twoCentroidLastY, cx, cy);
+		s_touch.twoCentroidLastX = cx;
+		s_touch.twoCentroidLastY = cy;
+
+		const float dx = s_touch.f2px - s_touch.f1px, dy = s_touch.f2py - s_touch.f1py;
+		const float dist = SDL_sqrtf(dx * dx + dy * dy);
+		applyCameraZoom(dist - s_touch.twoDistLastPx);
+		s_touch.twoDistLastPx = dist;
+
+		const float angle = SDL_atan2f(dy, dx);
+		float twist = angle - s_touch.twoAngleLastRad;
+		while (twist > TOUCH_PI) { twist -= 2.0f * TOUCH_PI; }
+		while (twist < -TOUCH_PI) { twist += 2.0f * TOUCH_PI; }
+		s_touch.twoAngleLastRad = angle;
+
+		if (s_touch.twoRotateArmed)
+		{
+			applyCameraRotate(twist);
+		}
+		else
+		{
+			s_touch.twoTwistAccumRad += twist;
+			if (SDL_fabsf(s_touch.twoTwistAccumRad) >= TWO_FINGER_TWIST_ARM_RAD)
+				s_touch.twoRotateArmed = TRUE;
+		}
+	}
+	else if (s_touch.phase == TouchState::MOMENTUM)
+	{
+		const Uint64 nowNs = SDL_GetTicksNS();
+		float dt = (float)(nowNs - s_touch.momentumLastNs) * 1.0e-9f;
+		s_touch.momentumLastNs = nowNs;
+		if (dt > 0.05f)
+			dt = 0.05f;
+		const float newX = s_touch.momentumX + s_touch.panVelX * dt;
+		const float newY = s_touch.momentumY + s_touch.panVelY * dt;
+		applyCameraPan(s_touch.momentumX, s_touch.momentumY, newX, newY);
+		s_touch.momentumX = newX;
+		s_touch.momentumY = newY;
+		const float friction = SDL_powf(MOMENTUM_FRICTION_PER_60TH, dt * 60.0f);
+		s_touch.panVelX *= friction;
+		s_touch.panVelY *= friction;
+		const float speed = SDL_fabsf(s_touch.panVelX) + SDL_fabsf(s_touch.panVelY);
+		if (speed < MOMENTUM_STOP_PX_PER_SEC)
+			s_touch.phase = TouchState::IDLE;
+	}
+}
+
+void handleTouchEvent(SDL_Window *window, const SDL_Event &event)
+{
+	float px = 0.0f, py = 0.0f;
+	touchMapToGame(window, event.tfinger, &px, &py);
+
+	const Bool touchIsOnUi =
+		(s_touch.phase == TouchState::UI_PRESS) ||
+		touchPointBelongsToUi(px, py);
+
+	if (TheMouse && !touchIsOnUi)
+	{
+		SDL3Mouse *sdlMouse = dynamic_cast<SDL3Mouse *>(TheMouse);
+		if (sdlMouse)
+			sdlMouse->setTouchCursorPos((Int)px, (Int)py);
+	}
+
+	if (TheInGameUI && !touchIsOnUi)
+	{
+		TheInGameUI->setTouchAimPoint((Int)px, (Int)py,
+		                              TouchInput::hasArmedCommand()
+		                                ? TouchInput::armedTargetValid((Int)px, (Int)py)
+		                                : FALSE);
+	}
+
 	switch (event.type)
 	{
-		case SDL_EVENT_FINGER_DOWN:
-			androidTouchDown(event);
+	case SDL_EVENT_FINGER_DOWN:
+		if (s_touch.phase == TouchState::IDLE || s_touch.phase == TouchState::MOMENTUM)
+		{
+			GameWindow *uiHit = TheWindowManager
+				? TheWindowManager->getWindowUnderCursor((Int)px, (Int)py)
+				: nullptr;
+			if (uiHit != nullptr && !isRealUiHit(uiHit))
+			{
+				GameWindow *disabledHit = uiHit->winPointInChild((Int)px, (Int)py, TRUE);
+				if (isRealUiHit(disabledHit) && !BitIsSet(disabledHit->winGetStatus(), WIN_STATUS_ENABLED))
+					uiHit = disabledHit;
+			}
+			if (isRealUiHit(uiHit))
+			{
+				s_touch.finger1 = event.tfinger.fingerID;
+				s_touch.phase = TouchState::UI_PRESS;
+				s_touch.downX = s_touch.lastX = px;
+				s_touch.downY = s_touch.lastY = py;
+				s_touch.downTicks = SDL_GetTicks();
+				pushMousePosition(px, py);
+				s_touch.deferredPress =
+					BitIsSet(uiHit->winGetStyle(), GWS_PUSH_BUTTON) &&
+					BitIsSet(uiHit->winGetStatus(), WIN_STATUS_ON_MOUSE_DOWN) &&
+					BitIsSet(uiHit->winGetStatus(), WIN_STATUS_ENABLED) &&
+					!BitIsSet(uiHit->winGetStatus(), WIN_STATUS_CHECK_LIKE);
+				if (!s_touch.deferredPress)
+					pushMouseButton(GameMessage::MSG_RAW_MOUSE_LEFT_BUTTON_DOWN, px, py);
+				TouchInput::reportUiHold((Int)px, (Int)py, TRUE);
+				break;
+			}
+
+			if (TheInGameUI && TheInGameUI->getGUICommand() != nullptr && !touchPointBelongsToUi(px, py))
+			{
+				s_touch.finger1 = event.tfinger.fingerID;
+				s_touch.phase = TouchState::TARGETING;
+				s_touch.downX = s_touch.lastX = px;
+				s_touch.downY = s_touch.lastY = py;
+				s_touch.downTicks = SDL_GetTicks();
+				TouchInput::beginAiming((Int)px, (Int)py);
+				break;
+			}
+
+			s_touch.finger1 = event.tfinger.fingerID;
+			s_touch.phase = TouchState::PENDING;
+			s_touch.downX = s_touch.lastX = px;
+			s_touch.downY = s_touch.lastY = py;
+			s_touch.downTicks = SDL_GetTicks();
+			s_touch.listBox = listBoxAt(px, py);
+			const Bool inRealGame = (TheGameLogic != nullptr && TheGameLogic->isInGame() &&
+			                         !TheGameLogic->isInShellGame());
+			if (!inRealGame)
+				pushMousePosition(px, py);
+		}
+		else if (s_touch.phase == TouchState::PENDING || s_touch.phase == TouchState::PANNING ||
+		         s_touch.phase == TouchState::TARGETING)
+		{
+			s_touch.finger2 = event.tfinger.fingerID;
+			s_touch.f1px = s_touch.lastX;
+			s_touch.f1py = s_touch.lastY;
+			s_touch.f2px = px;
+			s_touch.f2py = py;
+			s_touch.twoDownX1 = s_touch.f1px;
+			s_touch.twoDownY1 = s_touch.f1py;
+			s_touch.twoDownX2 = s_touch.f2px;
+			s_touch.twoDownY2 = s_touch.f2py;
+			s_touch.twoCentroidLastX = (s_touch.f1px + s_touch.f2px) * 0.5f;
+			s_touch.twoCentroidLastY = (s_touch.f1py + s_touch.f2py) * 0.5f;
+			{
+				const float ddx = s_touch.f2px - s_touch.f1px, ddy = s_touch.f2py - s_touch.f1py;
+				s_touch.twoDistLastPx = SDL_sqrtf(ddx * ddx + ddy * ddy);
+				s_touch.twoAngleLastRad = SDL_atan2f(ddy, ddx);
+				s_touch.twoTwistAccumRad = 0.0f;
+				s_touch.twoRotateArmed = FALSE;
+			}
+			s_touch.phase = TouchState::TWOFINGER;
+		}
+		else if (s_touch.phase == TouchState::PLACING)
+		{
+			if (TheInGameUI)
+				TheInGameUI->placeBuildAvailable(nullptr, nullptr);
+			s_touch.phase = TouchState::IDLE;
+		}
+		else if (s_touch.phase == TouchState::SELECTING)
+		{
+			pushMouseButton(GameMessage::MSG_RAW_MOUSE_LEFT_BUTTON_UP, s_touch.lastX, s_touch.lastY);
+			s_touch.phase = TouchState::IDLE;
+		}
+		break;
+
+	case SDL_EVENT_FINGER_MOTION:
+		if (event.tfinger.fingerID == s_touch.finger1)
+		{
+			s_touch.lastX = px;
+			s_touch.lastY = py;
+			if (s_touch.phase == TouchState::PANNING)
+				recordPanSample(px, py, event.tfinger.timestamp);
+			if (s_touch.phase == TouchState::TWOFINGER)
+			{
+				s_touch.f1px = px;
+				s_touch.f1py = py;
+			}
+		}
+		else if (s_touch.phase == TouchState::TWOFINGER && event.tfinger.fingerID == s_touch.finger2)
+		{
+			s_touch.f2px = px;
+			s_touch.f2py = py;
+		}
+		else
+		{
 			break;
-		case SDL_EVENT_FINGER_MOTION:
-			androidTouchMotion(event);
+		}
+
+		if (s_touch.phase == TouchState::PENDING && event.tfinger.fingerID == s_touch.finger1)
+		{
+			const float moved = SDL_fabsf(px - s_touch.downX) + SDL_fabsf(py - s_touch.downY);
+			if (moved >= TAP_DEAD_ZONE_PX)
+			{
+				if (s_touch.listBox != nullptr && listBoxAt(s_touch.downX, s_touch.downY) == s_touch.listBox)
+				{
+					GadgetListBoxTouchScrollBegin(s_touch.listBox, (Int)s_touch.downY);
+					GadgetListBoxTouchScrollMove(s_touch.listBox, (Int)py);
+					s_touch.phase = TouchState::LIST_SCROLL;
+				}
+				else if (TheInGameUI && TheInGameUI->getPendingPlaceType())
+				{
+					pushMousePosition(s_touch.downX, s_touch.downY);
+					pushMouseButton(GameMessage::MSG_RAW_MOUSE_LEFT_BUTTON_DOWN, s_touch.downX, s_touch.downY);
+					pushMousePosition(px, py);
+					s_touch.phase = TouchState::PLACING;
+				}
+				else if ((SDL_GetTicks() - s_touch.downTicks) >= SELECT_HOLD_MS)
+				{
+					pushMousePosition(s_touch.downX, s_touch.downY);
+					pushMouseButton(GameMessage::MSG_RAW_MOUSE_LEFT_BUTTON_DOWN, s_touch.downX, s_touch.downY);
+					pushMousePosition(px, py);
+					s_touch.phase = TouchState::SELECTING;
+				}
+				else
+				{
+					s_touch.phase = TouchState::PANNING;
+					s_touch.panLastPxX = px;
+					s_touch.panLastPxY = py;
+					resetPanSamples();
+					recordPanSample(px, py, event.tfinger.timestamp);
+				}
+			}
+		}
+		else if (s_touch.phase == TouchState::LIST_SCROLL && event.tfinger.fingerID == s_touch.finger1)
+		{
+			if (listBoxAt(s_touch.downX, s_touch.downY) == s_touch.listBox)
+				GadgetListBoxTouchScrollMove(s_touch.listBox, (Int)py);
+		}
+		else if (s_touch.phase == TouchState::SELECTING && event.tfinger.fingerID == s_touch.finger1)
+		{
+			pushMousePosition(px, py);
+		}
+		else if (s_touch.phase == TouchState::TARGETING && event.tfinger.fingerID == s_touch.finger1)
+		{
+			if (TheInGameUI)
+			{
+				TheInGameUI->setTouchAimPoint((Int)px, (Int)py,
+				                              TouchInput::armedTargetValid((Int)px, (Int)py));
+			}
+		}
+		else if (s_touch.phase == TouchState::PLACING && event.tfinger.fingerID == s_touch.finger1)
+		{
+			pushMousePosition(px, py);
+		}
+		break;
+
+	case SDL_EVENT_FINGER_UP:
+	case SDL_EVENT_FINGER_CANCELED:
+		if (event.tfinger.fingerID != s_touch.finger1 &&
+		    !(s_touch.phase == TouchState::TWOFINGER && event.tfinger.fingerID == s_touch.finger2))
 			break;
-		case SDL_EVENT_FINGER_UP:
-			androidTouchUp(event, false);
-			break;
-		case SDL_EVENT_FINGER_CANCELED:
-			androidTouchUp(event, true);
-			break;
-		default:
-			break;
+		{
+			bool continueAsSinglePan = false;
+			bool startedMomentum = false;
+
+			switch (s_touch.phase)
+			{
+				case TouchState::PENDING:
+					if (event.type == SDL_EVENT_FINGER_CANCELED)
+						break;
+					if ((SDL_GetTicks() - s_touch.downTicks) >= LONG_PRESS_MS &&
+					    TouchInput::lookAtRadarPoint((Int)s_touch.downX, (Int)s_touch.downY))
+						break;
+					if ((SDL_GetTicks() - s_touch.downTicks) >= LONG_PRESS_MS &&
+					    !(TheInGameUI && TheInGameUI->getPendingPlaceType()) &&
+					    !touchPointBelongsToUi(s_touch.downX, s_touch.downY))
+					{
+						TouchInput::cancelOrDeselect();
+						break;
+					}
+					{
+						if (TheWindowManager)
+						{
+							ICoord2D uiPoint;
+							uiPoint.x = (Int)s_touch.downX;
+							uiPoint.y = (Int)s_touch.downY;
+							TheWindowManager->winProcessMouseEvent(GWM_MOUSE_POS, &uiPoint, nullptr);
+
+							const Bool shellLongPress =
+								(TheShell && TheShell->isShellActive()) &&
+								(SDL_GetTicks() - s_touch.downTicks) >= LONG_PRESS_MS;
+
+							const GameWindowMessage downMsg = shellLongPress ? GWM_RIGHT_DOWN : GWM_LEFT_DOWN;
+							const GameWindowMessage upMsg   = shellLongPress ? GWM_RIGHT_UP   : GWM_LEFT_UP;
+
+							const WinInputReturnCode usedDown =
+								TheWindowManager->winProcessMouseEvent(downMsg, &uiPoint, nullptr);
+							const WinInputReturnCode usedUp =
+								TheWindowManager->winProcessMouseEvent(upMsg, &uiPoint, nullptr);
+
+							ICoord2D nowhere;
+							nowhere.x = -1;
+							nowhere.y = -1;
+							TheWindowManager->winProcessMouseEvent(GWM_MOUSE_POS, &nowhere, nullptr);
+
+							if (usedDown == WIN_INPUT_USED || usedUp == WIN_INPUT_USED)
+								break;
+						}
+
+						const float distFromLastTap = SDL_fabsf(s_touch.downX - s_touch.lastTapX)
+						                             + SDL_fabsf(s_touch.downY - s_touch.lastTapY);
+						const bool isDoubleTap = s_touch.hasLastTap
+							&& (SDL_GetTicks() - s_touch.lastTapTicks) <= DOUBLE_TAP_MS
+							&& distFromLastTap <= DOUBLE_TAP_DIST_PX;
+
+						if (TheInGameUI && TheInGameUI->getPendingPlaceType())
+						{
+							pushMousePosition(s_touch.downX, s_touch.downY);
+							pushMouseButton(GameMessage::MSG_RAW_MOUSE_LEFT_BUTTON_DOWN, s_touch.downX, s_touch.downY);
+							pushMouseButton(GameMessage::MSG_RAW_MOUSE_LEFT_BUTTON_UP, s_touch.downX, s_touch.downY);
+						}
+						else if (isDoubleTap)
+						{
+							TouchInput::doubleTap((Int)s_touch.downX, (Int)s_touch.downY);
+						}
+						else
+						{
+							TouchInput::tap((Int)s_touch.downX, (Int)s_touch.downY);
+						}
+
+						s_touch.hasLastTap = !isDoubleTap;
+						if (!isDoubleTap)
+						{
+							s_touch.lastTapTicks = SDL_GetTicks();
+							s_touch.lastTapX = s_touch.downX;
+							s_touch.lastTapY = s_touch.downY;
+						}
+					}
+					break;
+
+				case TouchState::PANNING:
+					panReleaseVelocity(event.tfinger.timestamp, s_touch.panVelX, s_touch.panVelY);
+					if (SDL_fabsf(s_touch.panVelX) + SDL_fabsf(s_touch.panVelY) >= MOMENTUM_MIN_START_PX_PER_SEC)
+					{
+						s_touch.momentumX = s_touch.lastX;
+						s_touch.momentumY = s_touch.lastY;
+						s_touch.momentumLastNs = SDL_GetTicksNS();
+						s_touch.phase = TouchState::MOMENTUM;
+						startedMomentum = true;
+					}
+					break;
+
+				case TouchState::TWOFINGER:
+					if (event.type != SDL_EVENT_FINGER_CANCELED)
+					{
+						const float move1 = SDL_fabsf(s_touch.f1px - s_touch.twoDownX1) + SDL_fabsf(s_touch.f1py - s_touch.twoDownY1);
+						const float move2 = SDL_fabsf(s_touch.f2px - s_touch.twoDownX2) + SDL_fabsf(s_touch.f2py - s_touch.twoDownY2);
+						if (move1 < TWO_FINGER_TAP_MAX_PX && move2 < TWO_FINGER_TAP_MAX_PX)
+						{
+							TouchInput::cancelOrDeselect();
+						}
+						else
+						{
+							if (event.tfinger.fingerID == s_touch.finger1)
+							{
+								s_touch.finger1 = s_touch.finger2;
+								s_touch.lastX = s_touch.panLastPxX = s_touch.f2px;
+								s_touch.lastY = s_touch.panLastPxY = s_touch.f2py;
+							}
+							else
+							{
+								s_touch.panLastPxX = s_touch.lastX;
+								s_touch.panLastPxY = s_touch.lastY;
+							}
+							s_touch.finger2 = 0;
+							s_touch.phase = TouchState::PANNING;
+							resetPanSamples();
+							recordPanSample(s_touch.lastX, s_touch.lastY, event.tfinger.timestamp);
+							continueAsSinglePan = true;
+						}
+					}
+					break;
+
+				case TouchState::PLACING:
+					if (event.type == SDL_EVENT_FINGER_CANCELED)
+					{
+						if (TheInGameUI)
+							TheInGameUI->placeBuildAvailable(nullptr, nullptr);
+					}
+					else
+					{
+						pushMouseButton(GameMessage::MSG_RAW_MOUSE_LEFT_BUTTON_UP, px, py);
+					}
+					break;
+
+				case TouchState::SELECTING:
+					pushMouseButton(GameMessage::MSG_RAW_MOUSE_LEFT_BUTTON_UP, px, py);
+					break;
+
+				case TouchState::TARGETING:
+					if (event.type != SDL_EVENT_FINGER_CANCELED)
+					{
+						const float movedFromDown = SDL_fabsf(px - s_touch.downX) + SDL_fabsf(py - s_touch.downY);
+						if ((SDL_GetTicks() - s_touch.downTicks) >= LONG_PRESS_MS &&
+						    movedFromDown < TAP_DEAD_ZONE_PX)
+						{
+							TouchInput::cancelOrDeselect();
+						}
+						else
+						{
+							pushMousePosition(px, py);
+							pushMouseButton(GameMessage::MSG_RAW_MOUSE_LEFT_BUTTON_DOWN, px, py);
+							pushMouseButton(GameMessage::MSG_RAW_MOUSE_LEFT_BUTTON_UP, px, py);
+						}
+					}
+					break;
+
+				case TouchState::LIST_SCROLL:
+					GadgetListBoxTouchScrollEnd();
+					s_touch.listBox = nullptr;
+					break;
+
+				case TouchState::UI_PRESS:
+				{
+					const Bool readHold = (SDL_GetTicks() - s_touch.downTicks) >= LONG_PRESS_MS &&
+						TouchInput::isDescriptionShown();
+					pushMousePosition(s_touch.downX, s_touch.downY);
+					if (s_touch.deferredPress)
+					{
+						if (!readHold && event.type != SDL_EVENT_FINGER_CANCELED)
+						{
+							pushMouseButton(GameMessage::MSG_RAW_MOUSE_LEFT_BUTTON_DOWN, s_touch.downX, s_touch.downY);
+							pushMouseButton(GameMessage::MSG_RAW_MOUSE_LEFT_BUTTON_UP, s_touch.downX, s_touch.downY);
+						}
+					}
+					else
+					{
+						if (readHold)
+							TouchInput::withdrawReadButtonPress();
+						pushMouseButton(GameMessage::MSG_RAW_MOUSE_LEFT_BUTTON_UP, s_touch.downX, s_touch.downY);
+					}
+					s_touch.deferredPress = FALSE;
+					pushPointerGone();
+					TouchInput::reportUiHold(0, 0, FALSE);
+					break;
+				}
+
+				default:
+					break;
+			}
+
+			if (!continueAsSinglePan)
+			{
+				if (!startedMomentum)
+					s_touch.phase = TouchState::IDLE;
+			}
+		}
+		break;
 	}
+}
 }
 }
 #endif
@@ -729,7 +1081,8 @@ void SDL3GameEngine::pollSDL3Events()
 			case SDL_EVENT_FINGER_MOTION:
 			case SDL_EVENT_FINGER_UP:
 			case SDL_EVENT_FINGER_CANCELED:
-				androidTouchHandle(event.tfinger);
+				if (m_sdlWindow != nullptr)
+					handleTouchEvent(m_sdlWindow, event);
 				break;
 #endif
 
@@ -738,6 +1091,10 @@ void SDL3GameEngine::pollSDL3Events()
 		}
 	}
 
+#if defined(__ANDROID__)
+	// GenOnline @feature arcticdolphin 24/12/2026 Apply pending camera motion once per frame after draining all touch events.
+	applyPendingCameraMotion();
+#endif
 }
 
 void SDL3GameEngine::handleKeyboardEvent(const SDL_KeyboardEvent &event)
@@ -794,6 +1151,10 @@ void SDL3GameEngine::handleTextInputEvent(const SDL_TextInputEvent &event)
 
 void SDL3GameEngine::handleMouseMotionEvent(const SDL_MouseMotionEvent &event)
 {
+#if defined(__ANDROID__)
+	if (event.which == SDL_TOUCH_MOUSEID)
+		return;
+#endif
 	// TheSuperHackers @bugfix bobtista 02/09/2026 A headless run installs MouseDummy, which is
 	// not an SDL3Mouse, so a real mouse event reaching this cast wrote through a bogus buffer.
 	if (TheGlobalData != NULL && TheGlobalData->m_headless)
@@ -809,6 +1170,10 @@ void SDL3GameEngine::handleMouseMotionEvent(const SDL_MouseMotionEvent &event)
 
 void SDL3GameEngine::handleMouseButtonEvent(const SDL_MouseButtonEvent &event)
 {
+#if defined(__ANDROID__)
+	if (event.which == SDL_TOUCH_MOUSEID)
+		return;
+#endif
 	// TheSuperHackers @bugfix bobtista 02/09/2026 A headless run installs MouseDummy, which is
 	// not an SDL3Mouse, so a real mouse event reaching this cast wrote through a bogus buffer.
 	if (TheGlobalData != NULL && TheGlobalData->m_headless)
@@ -824,6 +1189,10 @@ void SDL3GameEngine::handleMouseButtonEvent(const SDL_MouseButtonEvent &event)
 
 void SDL3GameEngine::handleMouseWheelEvent(const SDL_MouseWheelEvent &event)
 {
+#if defined(__ANDROID__)
+	if (event.which == SDL_TOUCH_MOUSEID)
+		return;
+#endif
 	// TheSuperHackers @bugfix bobtista 02/09/2026 A headless run installs MouseDummy, which is
 	// not an SDL3Mouse, so a real mouse event reaching this cast wrote through a bogus buffer.
 	if (TheGlobalData != NULL && TheGlobalData->m_headless)
