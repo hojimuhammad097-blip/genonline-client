@@ -491,8 +491,13 @@ void SDL3Mouse::addSDL3WheelEvent(const SDL_MouseWheelEvent &event)
 	io.leftEvent = MOUSE_EVENT_NONE;
 	io.rightEvent = MOUSE_EVENT_NONE;
 	io.middleEvent = MOUSE_EVENT_NONE;
-	io.pos.x = m_currMouse.pos.x;
-	io.pos.y = m_currMouse.pos.y;
+	if (event.windowID != 0)
+		MapSDLPointToDisplayPoint(event.mouse_x, event.mouse_y, event.windowID, &io.pos.x, &io.pos.y);
+	else
+	{
+		io.pos.x = m_currMouse.pos.x;
+		io.pos.y = m_currMouse.pos.y;
+	}
 	io.deltaPos.x = 0;
 	io.deltaPos.y = 0;
 	io.wheelPos = static_cast<Int>(event.y * MOUSE_WHEEL_DELTA);

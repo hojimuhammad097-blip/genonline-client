@@ -100,6 +100,343 @@ static bool SDLCALL androidLifecycleWatcher(void *userdata, SDL_Event *event)
 	}
 	return true;
 }
+
+namespace
+{
+struct AndroidTouchFinger
+{
+	SDL_FingerID id = 0;
+	float x = 0.0f;
+	float y = 0.0f;
+	bool active = false;
+};
+
+struct AndroidTouchGesture
+{
+	AndroidTouchFinger fingers[2];
+	Int count = 0;
+	Uint32 windowID = 0;
+	float pressX = 0.0f;
+	float pressY = 0.0f;
+	float lastX = 0.0f;
+	float lastY = 0.0f;
+	float scrollAccum = 0.0f;
+	float dualStartX = 0.0f;
+	float dualStartY = 0.0f;
+	float dualLastX = 0.0f;
+	float dualLastY = 0.0f;
+	bool singleMoved = false;
+	bool singleLeftDown = false;
+	bool singleSuppressed = false;
+	bool dualMoved = false;
+	bool dualRightDown = false;
+	Uint64 lastTapTicks = 0;
+	float lastTapX = 0.0f;
+	float lastTapY = 0.0f;
+	Int tapClicks = 0;
+};
+
+AndroidTouchGesture s_androidTouch;
+
+SDL3Mouse *androidTouchMouse()
+{
+	if (TheMouse == nullptr || (TheGlobalData != nullptr && TheGlobalData->m_headless))
+		return nullptr;
+	return static_cast<SDL3Mouse *>(TheMouse);
+}
+
+void androidTouchEmitMotion(float x, float y)
+{
+	SDL3Mouse *mouse = androidTouchMouse();
+	if (mouse == nullptr)
+		return;
+	SDL_MouseMotionEvent motion{};
+	motion.type = SDL_EVENT_MOUSE_MOTION;
+	motion.timestamp = SDL_GetTicksNS();
+	motion.windowID = s_androidTouch.windowID;
+	motion.which = 0;
+	motion.x = x;
+	motion.y = y;
+	mouse->addSDL3MotionEvent(motion);
+}
+
+void androidTouchEmitButton(Uint8 button, bool down, Int clicks, float x, float y)
+{
+	SDL3Mouse *mouse = androidTouchMouse();
+	if (mouse == nullptr)
+		return;
+	SDL_MouseButtonEvent press{};
+	press.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+	press.timestamp = SDL_GetTicksNS();
+	press.windowID = s_androidTouch.windowID;
+	press.which = 0;
+	press.button = button;
+	press.down = down;
+	press.clicks = static_cast<Uint8>(clicks);
+	press.x = x;
+	press.y = y;
+	mouse->addSDL3ButtonEvent(press);
+}
+
+void androidTouchEmitWheel(Sint32 notch, float x, float y)
+{
+	SDL3Mouse *mouse = androidTouchMouse();
+	if (mouse == nullptr)
+		return;
+	SDL_MouseWheelEvent wheel{};
+	wheel.type = SDL_EVENT_MOUSE_WHEEL;
+	wheel.timestamp = SDL_GetTicksNS();
+	wheel.windowID = s_androidTouch.windowID;
+	wheel.which = 0;
+	wheel.x = 0.0f;
+	wheel.y = static_cast<float>(notch);
+	wheel.mouse_x = x;
+	wheel.mouse_y = y;
+	wheel.direction = SDL_MOUSEWHEEL_NORMAL;
+	mouse->addSDL3WheelEvent(wheel);
+}
+
+void androidTouchMapFinger(const SDL_TouchFingerEvent &event, float *x, float *y)
+{
+	SDL_Window *window = SDL_GetWindowFromID(event.windowID);
+	if (window == nullptr)
+		window = TheSDL3Window;
+	int width = 0;
+	int height = 0;
+	if (window != nullptr)
+		SDL_GetWindowSize(window, &width, &height);
+	if (width <= 0)
+		width = 1280;
+	if (height <= 0)
+		height = 720;
+	s_androidTouch.windowID = window != nullptr ? SDL_GetWindowID(window) : event.windowID;
+	*x = event.x * static_cast<float>(width);
+	*y = event.y * static_cast<float>(height);
+}
+
+float androidTouchThreshold()
+{
+	return 16.0f;
+}
+
+void androidTouchTap(float x, float y)
+{
+	Uint64 now = SDL_GetTicks();
+	float dx = x - s_androidTouch.lastTapX;
+	float dy = y - s_androidTouch.lastTapY;
+	if (now - s_androidTouch.lastTapTicks <= 400 && dx * dx + dy * dy <= 64.0f * 64.0f)
+		++s_androidTouch.tapClicks;
+	else
+		s_androidTouch.tapClicks = 1;
+	s_androidTouch.lastTapTicks = now;
+	s_androidTouch.lastTapX = x;
+	s_androidTouch.lastTapY = y;
+	androidTouchEmitMotion(x, y);
+	androidTouchEmitButton(SDL_BUTTON_LEFT, true, s_androidTouch.tapClicks, x, y);
+	androidTouchEmitButton(SDL_BUTTON_LEFT, false, 1, x, y);
+}
+
+void androidTouchDown(const SDL_TouchFingerEvent &event)
+{
+	float x = 0.0f;
+	float y = 0.0f;
+	androidTouchMapFinger(event, &x, &y);
+	if (s_androidTouch.count == 0)
+	{
+		s_androidTouch.fingers[0] = { event.fingerID, x, y, true };
+		s_androidTouch.count = 1;
+		s_androidTouch.pressX = s_androidTouch.lastX = x;
+		s_androidTouch.pressY = s_androidTouch.lastY = y;
+		s_androidTouch.scrollAccum = 0.0f;
+		s_androidTouch.singleMoved = false;
+		s_androidTouch.singleLeftDown = false;
+		s_androidTouch.singleSuppressed = false;
+		s_androidTouch.dualMoved = false;
+		s_androidTouch.dualRightDown = false;
+		androidTouchEmitMotion(x, y);
+		return;
+	}
+	if (s_androidTouch.count == 1)
+	{
+		if (s_androidTouch.fingers[0].id == event.fingerID)
+			return;
+		if (s_androidTouch.singleLeftDown)
+		{
+			androidTouchEmitButton(SDL_BUTTON_LEFT, false, 1, s_androidTouch.fingers[0].x, s_androidTouch.fingers[0].y);
+			s_androidTouch.singleLeftDown = false;
+		}
+		s_androidTouch.fingers[1] = { event.fingerID, x, y, true };
+		s_androidTouch.count = 2;
+		s_androidTouch.singleSuppressed = true;
+		float centerX = (s_androidTouch.fingers[0].x + s_androidTouch.fingers[1].x) * 0.5f;
+		float centerY = (s_androidTouch.fingers[0].y + s_androidTouch.fingers[1].y) * 0.5f;
+		s_androidTouch.dualStartX = s_androidTouch.dualLastX = centerX;
+		s_androidTouch.dualStartY = s_androidTouch.dualLastY = centerY;
+		s_androidTouch.dualMoved = false;
+		androidTouchEmitMotion(centerX, centerY);
+		androidTouchEmitButton(SDL_BUTTON_RIGHT, true, 1, centerX, centerY);
+		s_androidTouch.dualRightDown = true;
+	}
+}
+
+void androidTouchMotion(const SDL_TouchFingerEvent &event)
+{
+	float x = 0.0f;
+	float y = 0.0f;
+	androidTouchMapFinger(event, &x, &y);
+	Int index = -1;
+	for (Int i = 0; i < s_androidTouch.count; ++i)
+	{
+		if (s_androidTouch.fingers[i].id == event.fingerID)
+		{
+			index = i;
+			break;
+		}
+	}
+	if (index < 0)
+		return;
+	s_androidTouch.fingers[index].x = x;
+	s_androidTouch.fingers[index].y = y;
+
+	if (s_androidTouch.count == 2)
+	{
+		float centerX = (s_androidTouch.fingers[0].x + s_androidTouch.fingers[1].x) * 0.5f;
+		float centerY = (s_androidTouch.fingers[0].y + s_androidTouch.fingers[1].y) * 0.5f;
+		float dx = centerX - s_androidTouch.dualStartX;
+		float dy = centerY - s_androidTouch.dualStartY;
+		float threshold = androidTouchThreshold();
+		if (!s_androidTouch.dualMoved && dx * dx + dy * dy > threshold * threshold)
+			s_androidTouch.dualMoved = true;
+		s_androidTouch.dualLastX = centerX;
+		s_androidTouch.dualLastY = centerY;
+		androidTouchEmitMotion(centerX, centerY);
+		return;
+	}
+
+	if (s_androidTouch.count != 1 || s_androidTouch.singleSuppressed)
+		return;
+
+	const bool shellActive = TheShell != nullptr && TheShell->isShellActive();
+	float dx = x - s_androidTouch.pressX;
+	float dy = y - s_androidTouch.pressY;
+	float threshold = androidTouchThreshold();
+	if (shellActive)
+	{
+		androidTouchEmitMotion(x, y);
+		if (!s_androidTouch.singleMoved && dx * dx + dy * dy > threshold * threshold)
+		{
+			s_androidTouch.singleMoved = true;
+			s_androidTouch.scrollAccum = 0.0f;
+		}
+		if (s_androidTouch.singleMoved)
+		{
+			s_androidTouch.scrollAccum += s_androidTouch.lastY - y;
+			float step = 42.0f;
+			while (s_androidTouch.scrollAccum >= step)
+			{
+				androidTouchEmitWheel(-1, x, y);
+				s_androidTouch.scrollAccum -= step;
+			}
+			while (s_androidTouch.scrollAccum <= -step)
+			{
+				androidTouchEmitWheel(1, x, y);
+				s_androidTouch.scrollAccum += step;
+			}
+		}
+		s_androidTouch.lastX = x;
+		s_androidTouch.lastY = y;
+		return;
+	}
+
+	if (!s_androidTouch.singleMoved && dx * dx + dy * dy > threshold * threshold)
+	{
+		s_androidTouch.singleMoved = true;
+		androidTouchEmitMotion(s_androidTouch.pressX, s_androidTouch.pressY);
+		androidTouchEmitButton(SDL_BUTTON_LEFT, true, 1, s_androidTouch.pressX, s_androidTouch.pressY);
+		s_androidTouch.singleLeftDown = true;
+	}
+	androidTouchEmitMotion(x, y);
+	s_androidTouch.lastX = x;
+	s_androidTouch.lastY = y;
+}
+
+void androidTouchUp(const SDL_TouchFingerEvent &event, bool canceled)
+{
+	float x = 0.0f;
+	float y = 0.0f;
+	androidTouchMapFinger(event, &x, &y);
+	Int index = -1;
+	for (Int i = 0; i < s_androidTouch.count; ++i)
+	{
+		if (s_androidTouch.fingers[i].id == event.fingerID)
+		{
+			index = i;
+			break;
+		}
+	}
+	if (index < 0)
+		return;
+
+	if (s_androidTouch.count == 2)
+	{
+		if (s_androidTouch.dualRightDown)
+		{
+			androidTouchEmitMotion(s_androidTouch.dualLastX, s_androidTouch.dualLastY);
+			androidTouchEmitButton(SDL_BUTTON_RIGHT, false, 1, s_androidTouch.dualLastX, s_androidTouch.dualLastY);
+			s_androidTouch.dualRightDown = false;
+		}
+		if (index == 0)
+			s_androidTouch.fingers[0] = s_androidTouch.fingers[1];
+		s_androidTouch.fingers[1] = AndroidTouchFinger();
+		s_androidTouch.count = 1;
+		s_androidTouch.singleSuppressed = true;
+		s_androidTouch.singleMoved = true;
+		s_androidTouch.singleLeftDown = false;
+		return;
+	}
+
+	const bool suppressed = s_androidTouch.singleSuppressed;
+	const bool leftDown = s_androidTouch.singleLeftDown;
+	const bool moved = s_androidTouch.singleMoved;
+	s_androidTouch.count = 0;
+	s_androidTouch.fingers[0] = AndroidTouchFinger();
+	s_androidTouch.fingers[1] = AndroidTouchFinger();
+	s_androidTouch.singleSuppressed = false;
+	s_androidTouch.singleLeftDown = false;
+	s_androidTouch.singleMoved = false;
+	if (suppressed)
+		return;
+	if (leftDown)
+	{
+		androidTouchEmitMotion(x, y);
+		androidTouchEmitButton(SDL_BUTTON_LEFT, false, 1, x, y);
+		return;
+	}
+	if (!moved && !canceled)
+		androidTouchTap(x, y);
+}
+
+void androidTouchHandle(const SDL_TouchFingerEvent &event)
+{
+	switch (event.type)
+	{
+		case SDL_EVENT_FINGER_DOWN:
+			androidTouchDown(event);
+			break;
+		case SDL_EVENT_FINGER_MOTION:
+			androidTouchMotion(event);
+			break;
+		case SDL_EVENT_FINGER_UP:
+			androidTouchUp(event, false);
+			break;
+		case SDL_EVENT_FINGER_CANCELED:
+			androidTouchUp(event, true);
+			break;
+		default:
+			break;
+	}
+}
+}
 #endif
 
 #if defined(GENONLINE)
@@ -338,6 +675,15 @@ void SDL3GameEngine::pollSDL3Events()
 			case SDL_EVENT_MOUSE_WHEEL:
 				handleMouseWheelEvent(event.wheel);
 				break;
+
+#if defined(__ANDROID__)
+			case SDL_EVENT_FINGER_DOWN:
+			case SDL_EVENT_FINGER_MOTION:
+			case SDL_EVENT_FINGER_UP:
+			case SDL_EVENT_FINGER_CANCELED:
+				androidTouchHandle(event.tfinger);
+				break;
+#endif
 
 			default:
 				break;

@@ -436,9 +436,9 @@ int main(int argc, char **argv)
 	}
 
 	GGC_TRACE("calling SDL_Init");
-// GenOnline @feature arcticdolphin 23/12/2026 Let single touch drive the mouse until native touch controls are ported.
+// GenOnline @feature arcticdolphin 24/12/2026 Touch gestures synthesize mouse input in SDL3GameEngine.
 #if defined(__ANDROID__)
-	SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
+	SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
 	GenOnlineAndroidDiag("calling SDL_Init");
 #endif
 	const bool sdlInitialized = SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS);
