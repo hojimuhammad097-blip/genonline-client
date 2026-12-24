@@ -175,6 +175,23 @@ jobs:
             done < <(readelf -lW "$lib" | awk '$1 == "LOAD" { print $NF }')
           done
 
+      - name: Pack GenOnline baseline data
+        if: ${{ inputs.configure_only != true }}
+        run: |
+          set -euo pipefail
+          tag=$(git describe --tags --match "v[0-9]*" HEAD 2>/dev/null || true)
+          if [[ "$tag" =~ ^v([0-9]{4})\.([0-9]+)\.([0-9]+)(-.*)?$ ]] && (( 10#${BASH_REMATCH[2]} >= 1 && 10#${BASH_REMATCH[2]} <= 12 )); then
+            compat="${BASH_REMATCH[1]}.$((10#${BASH_REMATCH[2]})).$((10#${BASH_REMATCH[3]}))"
+          else
+            date=$(git show -s --format=%ci HEAD)
+            compat="${date:0:4}.$((10#${date:5:2})).0"
+          fi
+          assets="android/app/src/main/assets/data"
+          rm -rf "$assets"
+          mkdir -p "$assets"
+          python3 GenOnline/tools/pack_genonline_data.py zerohour "$compat" "$assets"
+          ls -la "$assets"
+
       - name: Set up JDK 17
         if: ${{ inputs.configure_only != true }}
         uses: actions/setup-java@v4
@@ -244,6 +261,7 @@ jobs:
           grep -q 'lib/arm64-v8a/libmain.so' apk-contents.txt
           grep -q 'lib/arm64-v8a/libSDL3.so' apk-contents.txt
           grep -q 'lib/arm64-v8a/libc++_shared.so' apk-contents.txt
+          grep -q 'assets/data/genonline_zerohour@.*\.gpk' apk-contents.txt
           "$aapt2" dump badging "$apk" | tee apk-badging.txt
           grep -q "package: name='com.generalsx.zerohour.online'" apk-badging.txt
           "$apksigner" verify --verbose --print-certs "$apk" | tee apk-signing.txt

@@ -256,6 +256,8 @@ int main(int argc, char **argv)
 		if (internalPath != nullptr)
 		{
 			setenv("HOME", internalPath, 1);
+			// GenOnline @feature arcticdolphin 24/12/2026 The launcher extracts the baseline pack below this folder.
+			setenv("GENONLINE_ANDROID_FOLDER", internalPath, 1);
 		}
 
 		bool didChdir = false;
