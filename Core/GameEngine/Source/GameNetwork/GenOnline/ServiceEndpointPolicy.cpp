@@ -7,6 +7,10 @@
 #include <algorithm>
 #include <memory>
 #include <cstdint>
+#if defined(__ANDROID__)
+#include <cstdlib>
+#include <unistd.h>
+#endif
 
 namespace ServiceConnection
 {
@@ -277,6 +281,25 @@ std::string CompatibilityProbePath()
 	return GenOnlineRealtime::RestCompatibilityPath(GENONLINE_CLIENT_ID, GenOnlineRealtime::CompatibilityVersion(GitReleaseTag, GitCommitDate));
 }
 
+#if defined(__ANDROID__)
+static std::string AndroidCABundlePath()
+{
+	const char* overridePath = getenv("GENONLINE_CA_BUNDLE");
+	if (overridePath != nullptr && overridePath[0] != '\0' && access(overridePath, R_OK) == 0)
+		return overridePath;
+	const char* home = getenv("HOME");
+	if (home != nullptr && home[0] != '\0')
+	{
+		const std::string path = std::string(home) + "/cacert.pem";
+		if (access(path.c_str(), R_OK) == 0)
+			return path;
+	}
+	if (access("cacert.pem", R_OK) == 0)
+		return "cacert.pem";
+	return {};
+}
+#endif
+
 bool ConfigureServiceTransport(CURL* curl, const std::string& url, std::string& error)
 {
 	error.clear();
@@ -301,9 +324,24 @@ bool ConfigureServiceTransport(CURL* curl, const std::string& url, std::string& 
 	constexpr long verifyPeer = 1L;
 	constexpr long verifyHost = 2L;
 #endif
-	return set(CURLOPT_SSL_VERIFYPEER, verifyPeer) && set(CURLOPT_SSL_VERIFYHOST, verifyHost) &&
-		set(CURLOPT_SSL_OPTIONS, static_cast<long>(CURLSSLOPT_NATIVE_CA)) &&
-		set(CURLOPT_DISALLOW_USERNAME_IN_URL, 1L) && set(CURLOPT_FOLLOWLOCATION, 0L) &&
+	if (!set(CURLOPT_SSL_VERIFYPEER, verifyPeer) || !set(CURLOPT_SSL_VERIFYHOST, verifyHost))
+		return false;
+#if defined(__ANDROID__)
+	const std::string caBundle = AndroidCABundlePath();
+	if (!caBundle.empty())
+	{
+		if (!set(CURLOPT_CAINFO, caBundle.c_str()))
+			return false;
+	}
+	else if (!set(CURLOPT_SSL_OPTIONS, static_cast<long>(CURLSSLOPT_NATIVE_CA)))
+	{
+		return false;
+	}
+#else
+	if (!set(CURLOPT_SSL_OPTIONS, static_cast<long>(CURLSSLOPT_NATIVE_CA)))
+		return false;
+#endif
+	return set(CURLOPT_DISALLOW_USERNAME_IN_URL, 1L) && set(CURLOPT_FOLLOWLOCATION, 0L) &&
 		set(CURLOPT_PROTOCOLS_STR, protocol) && set(CURLOPT_PROXY, "");
 }
 }

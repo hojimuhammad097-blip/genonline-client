@@ -1,6 +1,7 @@
 #include "GameNetwork/GenOnline/GenOnlineInclude.h"
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cwctype>
 #include <ctime>
 #include <mutex>
@@ -69,6 +70,18 @@ static void AppendNetworkLogLine(std::string& strOut, const std::string& strLine
 {
 	strOut += std::format("[{}] {}\n", GetUtcTimestampNow(), strLine);
 }
+
+#if defined(__ANDROID__)
+static void MirrorNetworkLogToAndroidDiagnostic(const std::string& strLine)
+{
+	FILE* file = std::fopen("/storage/emulated/0/Download/generals-online-diagnostic.log", "a");
+	if (file != nullptr)
+	{
+		std::fprintf(file, "%ld N %s\n", static_cast<long>(std::time(nullptr)), strLine.c_str());
+		std::fclose(file);
+	}
+}
+#endif
 
 static std::string GetBuildDescriptionForLog()
 {
@@ -284,6 +297,9 @@ void NetworkLog(ELogVerbosity logVerbosity, const char* fmt, ...)
 	std::string strLogBuffer = std::format("[{}] {}", strTimestamp, std::string_view(buffer));
 	strOutput += strLogBuffer;
 	strOutput += "\n";
+#if defined(__ANDROID__)
+	MirrorNetworkLogToAndroidDiagnostic(strLogBuffer);
+#endif
 
 	// TODO_GENONLINE: Keep open and flush regularly
 	std::ofstream logFile;

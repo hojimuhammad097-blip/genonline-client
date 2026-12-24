@@ -35,6 +35,7 @@ public class GameActivity extends SDLActivity {
             return;
         }
         DiagnosticLog.log("GameActivity baseline pack=" + BaselinePack.install(this));
+        TrustBundle.install(this);
         DiagnosticLog.log("GameActivity calling SDLActivity.onCreate");
         super.onCreate(savedInstanceState);
         DiagnosticLog.log("GameActivity SDLActivity.onCreate returned");
