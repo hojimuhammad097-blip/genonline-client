@@ -318,6 +318,10 @@ int main(int argc, char **argv)
 					if (len > 0)
 					{
 						setenv("CNC_GENERALS_PATH", basePath, 1);
+						// GenOnline @bugfix: GetStringFromGeneralsRegistry("", "InstallPath", ...)
+						// reads CNC_GENERALS_INSTALLPATH, so the base archives were never mounted
+						// from the marker alone and their textures stayed missing/magenta.
+						setenv("CNC_GENERALS_INSTALLPATH", basePath, 1);
 					}
 				}
 				fclose(marker);
@@ -336,12 +340,13 @@ int main(int argc, char **argv)
 		{
 			rts::WorkingDirectory::setCustomWorkingDirectory(cwd);
 		}
-		GenOnlineAndroidDiag("env home=%s external=%s cache=%s chdir=%d base=%s cwd=%s wdset=%d",
+		GenOnlineAndroidDiag("env home=%s external=%s cache=%s chdir=%d base=%s install=%s cwd=%s wdset=%d",
 			internalPath != nullptr ? internalPath : "(null)",
 			externalPath != nullptr ? externalPath : "(null)",
 			cachePath != nullptr ? cachePath : "(null)",
 			didChdir ? 1 : 0,
 			getenv("CNC_GENERALS_PATH") != nullptr ? getenv("CNC_GENERALS_PATH") : "(null)",
+			getenv("CNC_GENERALS_INSTALLPATH") != nullptr ? getenv("CNC_GENERALS_INSTALLPATH") : "(null)",
 			cwd,
 			rts::WorkingDirectory::hasSetWorkingDirectory() ? 1 : 0);
 	}
