@@ -40,6 +40,7 @@
 #include "GameClient/GenOnlineLobbyDockMenu.h"
 #include "GameClient/GenOnlineLobbyFilterMenu.h"
 #include "GameClient/GenOnlineLobbyRoom.h"
+#include "GameNetwork/GenOnline/GenOnlineInclude.h"
 #include "GameNetwork/GenOnline/GenOnlineRealtimeBridge.h"
 #include "GameNetwork/GenOnline/GenOnlineStatsRequests.h"
 #include "GameClient/GenOnlineUIKit.h"
@@ -488,7 +489,7 @@ Bool GenOnlineHandleLobbySlashCommands(UnicodeString uText, Bool *wasRateLimited
 	}
 	else if (token == "support")
 	{
-		ShellExecuteA(NULL, "open", "https://discord.generals.online", NULL, NULL, SW_SHOWNORMAL);
+		OpenURLInSystemBrowser("https://discord.generals.online");
 		return TRUE; // was a slash command
 	}
 	else if ((token == "name" && uText.getLength() > 6) || (token == "nick" && uText.getLength() > 6))

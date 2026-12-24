@@ -28,6 +28,7 @@ ELogVerbosity::LOG_RELEASE;
 #endif
 
 void NetworkLog(ELogVerbosity logVerbosity, const char* fmt, ...);
+bool OpenURLInSystemBrowser(const char* url);
 
 std::string to_utf8(const std::wstring& wstr);
 std::wstring from_utf8(const std::string& utf8_str);

@@ -59,6 +59,7 @@
 extern "C" void GenOnlineAndroidDiag(const char *fmt, ...);
 #endif
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -1793,6 +1794,36 @@ void *GetNativeDisplayHandle(void *window)
 #endif
     return nullptr;
 }
+
+#if defined(__ANDROID__) && defined(SAGE_USE_SDL3)
+static std::atomic<bool> s_androidSurfaceResetPending{false};
+static std::atomic<bool> s_androidWasBackgrounded{false};
+static bool s_androidLifecycleWatcherInstalled = false;
+static void *s_androidNativeWindow = nullptr;
+
+static bool SDLCALL androidSurfaceLifecycleWatcher(void *userdata, SDL_Event *event)
+{
+    (void)userdata;
+    if (event == nullptr)
+    {
+        return true;
+    }
+    if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND
+        || event->type == SDL_EVENT_DID_ENTER_BACKGROUND)
+    {
+        s_androidWasBackgrounded.store(true);
+        s_androidSurfaceResetPending.store(true);
+    }
+    else if (event->type == SDL_EVENT_DID_ENTER_FOREGROUND)
+    {
+        if (s_androidWasBackgrounded.exchange(false))
+        {
+            s_androidSurfaceResetPending.store(true);
+        }
+    }
+    return true;
+}
+#endif
 
 void BuildStandardVertexLayouts()
 {
@@ -4700,6 +4731,17 @@ void BgfxBackend::Initialize(void * hwnd, int /*width*/, int /*height*/)
 
     g_device.initialized = true;
 
+#if defined(__ANDROID__) && defined(SAGE_USE_SDL3)
+    s_androidNativeWindow = pd.nwh;
+    s_androidWasBackgrounded.store(false);
+    s_androidSurfaceResetPending.store(false);
+    if (!s_androidLifecycleWatcherInstalled)
+    {
+        s_androidLifecycleWatcherInstalled = SDL_AddEventWatch(androidSurfaceLifecycleWatcher, nullptr);
+        GenOnlineAndroidDiag("bgfx lifecycle watcher installed=%d", s_androidLifecycleWatcherInstalled ? 1 : 0);
+    }
+#endif
+
     static const bool s_exitHandlerRegistered = (std::atexit(MarkExitTeardownActive) == 0);
     (void)s_exitHandlerRegistered;
 
@@ -5599,6 +5641,11 @@ void BgfxBackend::Shutdown()
         }
         bgfx::shutdown();
         g_device.initialized = false;
+#if defined(__ANDROID__) && defined(SAGE_USE_SDL3)
+        s_androidNativeWindow = nullptr;
+        s_androidWasBackgrounded.store(false);
+        s_androidSurfaceResetPending.store(false);
+#endif
         WWDEBUG_SAY(("[BgfxBackend] bgfx::shutdown complete."));
     }
 
@@ -6370,6 +6417,27 @@ void BgfxBackend::Begin_Scene()
     }
     g_caches.deferredDestroyFBPrev.clear();
 
+    bool androidSurfaceReset = false;
+#if defined(__ANDROID__) && defined(SAGE_USE_SDL3)
+    if (g_device.window)
+    {
+        void *currentNativeWindow = GetNativeWindowHandle(g_device.window);
+        if (currentNativeWindow != nullptr
+            && (s_androidSurfaceResetPending.load() || currentNativeWindow != s_androidNativeWindow))
+        {
+            bgfx::PlatformData pd;
+            pd.ndt = GetNativeDisplayHandle(g_device.window);
+            pd.nwh = currentNativeWindow;
+            pd.context = nullptr;
+            pd.backBuffer = nullptr;
+            pd.backBufferDS = nullptr;
+            bgfx::setPlatformData(pd);
+            GenOnlineAndroidDiag("bgfx Android surface reset old=%p new=%p", s_androidNativeWindow, currentNativeWindow);
+            s_androidNativeWindow = currentNativeWindow;
+            androidSurfaceReset = true;
+        }
+    }
+#endif
 
     // Check if the game window was resized (e.g., by Set_Render_Device) and
     // update bgfx's swapchain to match. Without this, bgfx renders at the
@@ -6393,7 +6461,7 @@ void BgfxBackend::Begin_Scene()
             ComputeLetterboxLayout(sw, sh, cw, ch, ox, oy, active);
             const bool swapChanged = (sw != g_device.swapWidth || sh != g_device.swapHeight);
             const bool contentChanged = (cw != g_device.width || ch != g_device.height);
-            if (swapChanged || contentChanged || active != g_device.letterboxActive)
+            if (swapChanged || contentChanged || active != g_device.letterboxActive || androidSurfaceReset)
             {
                 WWDEBUG_SAY(("[BgfxBackend] Present resize: swap %dx%d -> %dx%d, content %dx%d -> %dx%d, letterbox=%d.",
                              g_device.swapWidth, g_device.swapHeight, sw, sh,
@@ -6419,6 +6487,12 @@ void BgfxBackend::Begin_Scene()
                 g_device.presentOffsetY = oy;
                 g_device.letterboxActive = active;
                 bgfx::reset(sw, sh, ComputeBgfxResetFlags());
+#if defined(__ANDROID__) && defined(SAGE_USE_SDL3)
+                if (androidSurfaceReset)
+                {
+                    s_androidSurfaceResetPending.store(false);
+                }
+#endif
                 if (contentChanged)
                 {
                     CreateSceneFramebuffer();
@@ -6440,6 +6514,10 @@ void BgfxBackend::Begin_Scene()
                     }
                     g_caches.framebuffer.clear();
                     g_caches.renderTarget.clear();
+                }
+                else if (androidSurfaceReset)
+                {
+                    ApplySceneFramebufferToViews();
                 }
             }
         }

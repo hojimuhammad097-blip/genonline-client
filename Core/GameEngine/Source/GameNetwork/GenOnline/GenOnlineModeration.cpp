@@ -38,9 +38,6 @@
 #include <set>
 #include <stdexcept>
 #include <windows.h>
-#if defined(_WIN32)
-#include <shellapi.h>
-#endif
 
 namespace
 {
@@ -57,7 +54,7 @@ namespace
 
 	void OpenDiscord()
 	{
-		ShellExecuteA(nullptr, "open", "https://discord.generals.online", nullptr, nullptr, SW_SHOWNORMAL);
+		OpenURLInSystemBrowser("https://discord.generals.online");
 	}
 
 	void OpenDiscordFromLogin()

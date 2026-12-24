@@ -1,6 +1,7 @@
 #include "GameNetwork/GenOnline/GenOnlineInclude.h"
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cwctype>
 #include <ctime>
@@ -12,6 +13,57 @@
 #include "GameNetwork/GenOnline/GenOnlineClientFile.h"
 #include "gitinfo.h"
 #include <filesystem>
+#if defined(_WIN32)
+#include <shellapi.h>
+#else
+#include <spawn.h>
+#include <sys/wait.h>
+extern char** environ;
+#endif
+
+#if defined(__ANDROID__)
+extern "C" bool GenOnlineAndroidOpenURL(const char* url);
+#endif
+
+bool OpenURLInSystemBrowser(const char* url)
+{
+	if (url == nullptr || *url == '\0')
+	{
+		return false;
+	}
+#if defined(__ANDROID__)
+	const bool opened = GenOnlineAndroidOpenURL(url);
+	if (!opened)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "[Browser] Android could not launch the system browser");
+	}
+	return opened;
+#elif defined(_WIN32)
+	const HINSTANCE result = ShellExecuteA(nullptr, "open", url, nullptr, nullptr, SW_SHOWNORMAL);
+	const bool opened = reinterpret_cast<intptr_t>(result) > 32;
+	if (!opened)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "[Browser] ShellExecuteA failed with code %lld", static_cast<long long>(reinterpret_cast<intptr_t>(result)));
+	}
+	return opened;
+#else
+#if defined(__APPLE__)
+	const char* opener = "open";
+#else
+	const char* opener = "xdg-open";
+#endif
+	char* const arguments[] = { const_cast<char*>("/bin/sh"), const_cast<char*>("-c"), const_cast<char*>("\"$0\" \"$1\" >/dev/null 2>&1 &"), const_cast<char*>(opener), const_cast<char*>(url), nullptr };
+	pid_t child = 0;
+	if (posix_spawn(&child, "/bin/sh", nullptr, nullptr, arguments, environ) != 0)
+	{
+		NetworkLog(ELogVerbosity::LOG_RELEASE, "[Browser] Could not start the system browser opener");
+		return false;
+	}
+	int status = 0;
+	waitpid(child, &status, 0);
+	return status == 0;
+#endif
+}
 
 std::string m_strNetworkLogFileName;
 std::mutex m_logMutex;

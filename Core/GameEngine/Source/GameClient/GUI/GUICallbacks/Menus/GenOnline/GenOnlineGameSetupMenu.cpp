@@ -35,6 +35,7 @@
 #include "GameClient/GenOnlineMiniProfile.h"
 #include "GameClient/GenOnlineUserSection.h"
 #include "GameNetwork/GenOnline/GenOnlineRealtimeBridge.h"
+#include "GameNetwork/GenOnline/GenOnlineInclude.h"
 #include "GameNetwork/GenOnline/Realtime/RealtimeBadges.h"
 
 #include "Common/GameEngine.h"
@@ -4035,7 +4036,7 @@ Bool GenOnlineHandleGameSetupSlashCommands(UnicodeString uText)
 	}
 	else if (token == "support")
 	{
-		ShellExecuteA(NULL, "open", "https://discord.generals.online", NULL, NULL, SW_SHOWNORMAL);
+		OpenURLInSystemBrowser("https://discord.generals.online");
 		return TRUE;
 	}
 	else if (token == "net")

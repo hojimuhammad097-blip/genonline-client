@@ -81,6 +81,17 @@ extern Keyboard *TheKeyboard;
 
 #if defined(__ANDROID__)
 extern "C" void GenOnlineAndroidDiag(const char *fmt, ...);
+
+extern "C" bool GenOnlineAndroidOpenURL(const char *url)
+{
+	if (url == nullptr || *url == '\0')
+	{
+		return false;
+	}
+	const bool opened = SDL_OpenURL(url);
+	GenOnlineAndroidDiag("OpenURL ok=%d err=%s", opened ? 1 : 0, opened ? "" : SDL_GetError());
+	return opened;
+}
 #endif
 
 #if defined(__ANDROID__)
@@ -95,10 +106,12 @@ static bool SDLCALL androidLifecycleWatcher(void *userdata, SDL_Event *event)
 		if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND || event->type == SDL_EVENT_DID_ENTER_BACKGROUND)
 		{
 			s_androidBackgrounded.store(true);
+			GenOnlineAndroidDiag("lifecycle background type=%u", static_cast<unsigned>(event->type));
 		}
 		else if (event->type == SDL_EVENT_DID_ENTER_FOREGROUND)
 		{
 			s_androidBackgrounded.store(false);
+			GenOnlineAndroidDiag("lifecycle foreground type=%u", static_cast<unsigned>(event->type));
 		}
 	}
 	return true;

@@ -24,16 +24,12 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <bcrypt.h>
-#include <shellapi.h>
 #else
 #include <winsock.h>
 #include <openssl/sha.h>
-#include <spawn.h>
-#include <sys/wait.h>
 #if !defined(__APPLE__)
 #include <sys/random.h>
 #endif
-extern char** environ;
 #endif
 
 #include "GameNetwork/GenOnline/GenOnlineSignIn.h"
@@ -495,24 +491,7 @@ void GenOnlineSignIn::OpenBrowser(int attempt)
 
 	const std::string url = BuildAuthorizeUrl(m_discovery.authorization_endpoint, GENONLINE_CLIENT_ID, m_redirectUri, m_state, challenge, m_promptLogin);
 	NetworkLog(ELogVerbosity::LOG_RELEASE, "[SignIn] Opening the browser sign-in, listening on port %d", m_listener->Port());
-#if !defined(_WIN32)
-	// The desktop opens the sign-in page in the default browser.
-#if defined(__APPLE__)
-	const char* opener = "open";
-#else
-	const char* opener = "xdg-open";
-#endif
-	// GenOnline @fix bobtista 05/12/2026 Start the opener in the background through the shell, which exits at once, so an opener that waits for the browser cannot block the game.
-	char* const arguments[] = { const_cast<char*>("/bin/sh"), const_cast<char*>("-c"), const_cast<char*>("\"$0\" \"$1\" >/dev/null 2>&1 &"), const_cast<char*>(opener), const_cast<char*>(url.c_str()), nullptr };
-	pid_t child = 0;
-	if (posix_spawn(&child, "/bin/sh", nullptr, nullptr, arguments, environ) == 0)
-	{
-		int status = 0;
-		waitpid(child, &status, 0);
-	}
-#else
-	ShellExecuteA(NULL, "open", url.c_str(), NULL, NULL, SW_SHOWNORMAL);
-#endif
+	OpenURLInSystemBrowser(url.c_str());
 }
 
 void GenOnlineSignIn::ExchangeCode(const std::string& code, int attempt)

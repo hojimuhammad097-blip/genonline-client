@@ -106,6 +106,7 @@
 #include "../GenOnlineInterfaces.h"
 #include "../GenOnlineInit.h"
 #include "../GenOnlineStatsInterface.h"
+#include "GameNetwork/GenOnline/GenOnlineInclude.h"
 #include "GameClient/GenOnlineUserSection.h"
 #include "GameClient/GenOnlineScoreScreenActions.h"
 #include "GameClient/GenOnlineFeedbackDialog.h"
@@ -825,7 +826,7 @@ WindowMsgHandledType ScoreScreenSystem( GameWindow *window, UnsignedInt msg,
 							{
 								AsciiString strMatchURL;
 								strMatchURL.format("%s%" PRIu64, matchPageAddress(), currentMatchID);
-								ShellExecuteA(NULL, "open", strMatchURL.str(), NULL, NULL, SW_SHOWNORMAL);
+								OpenURLInSystemBrowser(strMatchURL.str());
 							}
 						}
 					}
