@@ -131,6 +131,26 @@ struct NoString
 	UnicodeString text;
 };
 
+struct GXEnglishDefault
+{
+	const char *label;
+	const wchar_t *text;
+};
+
+static const GXEnglishDefault s_gxEnglishDefaults[] =
+{
+	{ "GX:ForceAttack", L"Force Attack" },
+	{ "GX:ToolTipForceAttack", L"Attack whatever you tap, even your own units or empty ground, until you press this again" },
+	{ "GX:BuilderPageMore", L"More Orders" },
+	{ "GX:ToolTipBuilderPageMore", L"Show more orders: force attack, waypoints, scatter, formation" },
+	{ "GX:BuilderPageBack", L"Back" },
+	{ "GX:ToolTipBuilderPageBack", L"Back to this unit's own buttons" },
+	{ "GX:Scatter", L"Scatter" },
+	{ "GX:ToolTipScatter", L"The selected units spread out from their centre, away from artillery and bombs" },
+	{ "GX:Formation", L"Formation" },
+	{ "GX:ToolTipFormation", L"The selected units keep their places and move together at the speed of the slowest. Press again to break the formation" },
+};
+
 
 //===============================
 // GameTextManager
@@ -1290,6 +1310,15 @@ UnicodeString GameTextManager::fetch( const Char *label, Bool *exists )
 
 	if( lookUp == nullptr )
 	{
+		for( size_t i = 0; i < ARRAY_SIZE( s_gxEnglishDefaults ); ++i )
+		{
+			if( strcmp( s_gxEnglishDefaults[ i ].label, label ) == 0 )
+			{
+				if( exists )
+					*exists = TRUE;
+				return UnicodeString( s_gxEnglishDefaults[ i ].text );
+			}
+		}
 
 		// string not found
 		if( exists )

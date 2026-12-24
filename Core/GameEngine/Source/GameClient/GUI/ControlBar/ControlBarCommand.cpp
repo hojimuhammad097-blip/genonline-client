@@ -497,6 +497,8 @@ void ControlBar::populateCommand( Object *obj )
 
 	}
 
+	addTouchOrderButtons( commandSet );
+
 	//
 	// to avoid a one frame delay where windows may become enabled/disabled, run the update
 	// at once to get it all in the correct state immediately
@@ -505,6 +507,309 @@ void ControlBar::populateCommand( Object *obj )
 
 }
 
+//-------------------------------------------------------------------------------------------------
+/** Can this object be given a force-attack order at all?
+
+	Not Object::isAbleToAttack() on its own: that answers "is anything stopping it from
+	attacking right now" and is TRUE for an object with no weapon whatsoever, which put the
+	button on a dozer (seen on a device, 24/09/2026). A real weapon is required -- on the
+	object, or on a passenger its container lets fire out (a garrisoned building, an Overlord
+	bunker, a Humvee with infantry in it). */
+//-------------------------------------------------------------------------------------------------
+static Bool hasForceAttackWeapon( const Object *obj )
+{
+	// Object::hasAnyDamageWeapon() counts DAMAGE_DISARM, which is what a USA dozer clears mines
+	// with; a force-attack button on it was still seen on a device (27/09/2026). Game logic
+	// relies on that answer, so the UI walks the slots itself.
+	for( Int slot = PRIMARY_WEAPON; slot < WEAPONSLOT_COUNT; ++slot )
+	{
+		const Weapon *weapon = obj->getWeaponInWeaponSlot( (WeaponSlotType)slot );
+		if( weapon && weapon->isDamageWeapon() && weapon->getDamageType() != DAMAGE_DISARM )
+			return TRUE;
+	}
+	return FALSE;
+}
+
+static Bool canBeOrderedToForceAttack( const Object *obj )
+{
+	if( !obj->isAbleToAttack() )
+		return FALSE;
+	if( hasForceAttackWeapon( obj ) )
+		return TRUE;
+
+	const ContainModuleInterface *contain = obj->getContain();
+	if( contain == nullptr || contain->getContainCount() == 0 )
+		return FALSE;
+	const ContainedItemsList *passengers = contain->getContainedItemsList();
+	if( passengers == nullptr )
+		return FALSE;
+	for( ContainedItemsList::const_iterator it = passengers->begin(); it != passengers->end(); ++it )
+	{
+		const Object *passenger = *it;
+#if RTS_ZEROHOUR
+		if( passenger && hasForceAttackWeapon( passenger ) && contain->isPassengerAllowedToFire( passenger->getID() ) )
+#else
+		// Generals: whether passengers may fire is the container's, not the passenger's.
+		if( passenger && hasForceAttackWeapon( passenger ) && contain->isPassengerAllowedToFire() )
+#endif
+			return TRUE;
+	}
+	return FALSE;
+}
+
+//-------------------------------------------------------------------------------------------------
+/** Is this set a builder's palette of structures (dozer, worker, GLA fake-building page)? */
+//-------------------------------------------------------------------------------------------------
+static Bool isBuilderCommandSet( const CommandSet *commandSet )
+{
+	if( commandSet == nullptr )
+		return FALSE;
+	for( Int i = 0; i < MAX_COMMANDS_PER_SET; ++i )
+	{
+		const CommandButton *button = commandSet->getCommandButton( i );
+		if( button && button->getCommandType() == GUI_COMMAND_DOZER_CONSTRUCT )
+			return TRUE;
+	}
+	return FALSE;
+}
+
+//-------------------------------------------------------------------------------------------------
+/** GeneralsX @feature Android port 24/09/2026, extended 05/10/2026 The touch order buttons the
+	current selection can use, in the order they are laid out: force attack (a weapon), waypoints
+	(something that moves), then scatter and formation (two or more units that move -- what the
+	keyboard's X and Ctrl+F are for). Only the local player's own objects count: an order is only
+	ever given to those. Returns how many were written to out. */
+//-------------------------------------------------------------------------------------------------
+Int ControlBar::collectTouchOrderButtons( const CommandButton *out[], Int maxCount ) const
+{
+	if( TheInGameUI == nullptr )
+		return 0;
+
+	Bool canAttack = FALSE;
+	Int movers = 0;
+	const DrawableList *selected = TheInGameUI->getAllSelectedDrawables();
+	for( DrawableListCIt it = selected->begin(); it != selected->end(); ++it )
+	{
+		const Object *obj = (*it)->getObject();
+		if( obj == nullptr || !obj->isLocallyControlled() || obj->isKindOf( KINDOF_IGNORED_IN_GUI ) )
+			continue;
+		if( canBeOrderedToForceAttack( obj ) )
+			canAttack = TRUE;
+		if( obj->isMobile() && !obj->isKindOf( KINDOF_STRUCTURE ) )
+			++movers;
+	}
+
+	const CommandButton *wanted[ 4 ];
+	wanted[ 0 ] = canAttack ? m_touchForceAttackButton : nullptr;
+	wanted[ 1 ] = movers > 0 ? m_touchWaypointButton : nullptr;
+	wanted[ 2 ] = movers > 1 ? m_touchScatterButton : nullptr;
+	wanted[ 3 ] = movers > 1 ? m_touchFormationButton : nullptr;
+
+	Int count = 0;
+	for( Int b = 0; b < 4 && count < maxCount; ++b )
+		if( wanted[ b ] != nullptr )
+			out[ count++ ] = wanted[ b ];
+	return count;
+}
+
+//-------------------------------------------------------------------------------------------------
+/** GeneralsX @feature Android port 05/10/2026 Is the selection one formation already? Then the
+	formation button is lit, and pressing it breaks the formation up -- what Ctrl+F does to a
+	formation (AIGroup::groupCreateFormation). Read only. */
+//-------------------------------------------------------------------------------------------------
+Bool ControlBar::isSelectionInFormation() const
+{
+	if( TheInGameUI == nullptr )
+		return FALSE;
+
+	FormationID formation = NO_FORMATION_ID;
+	const DrawableList *selected = TheInGameUI->getAllSelectedDrawables();
+	for( DrawableListCIt it = selected->begin(); it != selected->end(); ++it )
+	{
+		const Object *obj = (*it)->getObject();
+		if( obj == nullptr || !obj->isLocallyControlled() || obj->isKindOf( KINDOF_IGNORED_IN_GUI ) )
+			continue;
+		if( !obj->isMobile() || obj->isKindOf( KINDOF_STRUCTURE ) )
+			continue;
+		if( obj->getFormationID() == NO_FORMATION_ID )
+			return FALSE;
+		if( formation == NO_FORMATION_ID )
+			formation = obj->getFormationID();
+		else if( obj->getFormationID() != formation )
+			return FALSE;
+	}
+	return formation != NO_FORMATION_ID;
+}
+
+//-------------------------------------------------------------------------------------------------
+/** The first selected object: which selection the order page was opened for. */
+//-------------------------------------------------------------------------------------------------
+static ObjectID orderPageKey()
+{
+	if( TheInGameUI == nullptr )
+		return INVALID_ID;
+	const DrawableList *selected = TheInGameUI->getAllSelectedDrawables();
+	if( selected == nullptr || selected->empty() )
+		return INVALID_ID;
+	const Object *obj = selected->front()->getObject();
+	return obj ? obj->getID() : INVALID_ID;
+}
+
+//-------------------------------------------------------------------------------------------------
+/** GeneralsX @feature Android port 24/09/2026, one rule for every bar 05/10/2026 Put the touch
+	order buttons (see collectTouchOrderButtons) on the command bar that was just populated.
+
+	commandSet is the single selected object's set, or null for a multi-selection, where the
+	common-command table says which slots are taken.
+
+	A slot is free only if the SET leaves it empty, not merely if its window is hidden right
+	now: a transport's passenger slots are hidden while nobody is inside, and a button parked
+	there would be displaced the moment someone boards. Slot 12 first -- in 123 of the 137
+	stock sets that carry Attack Move it is the one empty cell of the bottom row, between
+	Attack Move (11) and Guard (13) -- then leftwards from 10. Nothing already on the bar is
+	ever covered.
+
+	When they do not all fit -- transports (Humvee, Battle Bus, Troop Crawler, Helix), whose
+	passenger cells are taken -- and always on a builder's bar, whose cells are a palette of
+	structures where an order button would read as one more building, they go on a second page.
+	Page one is the stock bar with the page arrow in its bottom-right cell (slot 14 in Zero Hour,
+	12 in the base game); whatever the set keeps there (Stop, or a builder's Disarm Mines) moves
+	to a free slot, bottom row first, and still works: a command window carries its own button,
+	nothing looks the slot index up again. With no free slot (a full set) it goes to page two.
+	Page two holds that button if it moved there, then the order buttons, from slot 1, and the
+	arrow back in the last cell. */
+//-------------------------------------------------------------------------------------------------
+void ControlBar::addTouchOrderButtons( const CommandSet *commandSet )
+{
+	const CommandButton *wanted[ 4 ];
+	const Int count = collectTouchOrderButtons( wanted, 4 );
+	if( count == 0 )
+	{
+		m_orderPageObject = INVALID_ID;
+		return;
+	}
+
+	// GeneralsX @bugfix Android port 05/10/2026 The page arrow goes in the bar's last cell, whatever
+	// the game: slot 14 in Zero Hour, slot 12 in the base game, whose bar has 12 cells (6 x 2). It
+	// was fixed at slot 14, so Generals had no arrow at all (owner's photo, a dozer).
+	Int pageSlot = -1;
+	for( Int i = MAX_COMMANDS_PER_SET - 1; i >= 0 && pageSlot < 0; --i )
+		if( m_commandWindows[ i ] != nullptr )
+			pageSlot = i;
+	if( pageSlot < 0 )
+		return;
+	const Int PAGE_SLOT = pageSlot;
+	auto slotTaken = [&]( Int i ) -> Bool
+	{
+		return commandSet ? ( commandSet->getCommandButton( i ) != nullptr ) : ( m_commonCommands[ i ] != nullptr );
+	};
+
+	// Zero-based window indices: slot 12, then 10, 9, ... 1.
+	static const Int preferredSlots[] = { 11, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0 };
+	Int freeSlots[ ARRAY_SIZE( preferredSlots ) ];
+	Int freeCount = 0;
+	for( size_t k = 0; k < ARRAY_SIZE( preferredSlots ); ++k )
+	{
+		const Int i = preferredSlots[ k ];
+		if( m_commandWindows[ i ] != nullptr && !slotTaken( i ) )
+			freeSlots[ freeCount++ ] = i;
+	}
+
+	if( !isBuilderCommandSet( commandSet ) && freeCount >= count )
+	{
+		m_orderPageObject = INVALID_ID;
+		for( Int b = 0; b < count; ++b )
+		{
+			GameWindow *win = m_commandWindows[ freeSlots[ b ] ];
+			win->winHide( FALSE );
+			win->winEnable( TRUE );
+			setControlCommand( win, wanted[ b ] );
+			if( commandSet == nullptr )
+				m_commonCommands[ freeSlots[ b ] ] = wanted[ b ];
+		}
+		return;
+	}
+
+	GameWindow *pageWin = m_commandWindows[ PAGE_SLOT ];
+	if( m_touchBuilderMoreButton == nullptr || m_touchBuilderBackButton == nullptr )
+		return;
+
+	// What the set keeps in the arrow's cell moves to a free cell, bottom row first (odd indices),
+	// then the top row from the right. A full set -- the base game's dozer fills all 12 -- has none:
+	// then it goes to the second page, first, ahead of the orders.
+	const CommandButton *moved = commandSet ? commandSet->getCommandButton( PAGE_SLOT ) : m_commonCommands[ PAGE_SLOT ];
+	const Bool movedShown = moved != nullptr && !pageWin->winIsHidden();
+	Int moveTarget = -1;
+	if( movedShown )
+	{
+		static const Int moveSlots[] = { 11, 9, 7, 5, 3, 1, 12, 10, 8, 6, 4, 2, 0 };
+		for( size_t k = 0; k < ARRAY_SIZE( moveSlots ) && moveTarget < 0; ++k )
+		{
+			const Int i = moveSlots[ k ];
+			if( i != PAGE_SLOT && m_commandWindows[ i ] && !slotTaken( i ) )
+				moveTarget = i;
+		}
+	}
+	const CommandButton *overflow = ( movedShown && moveTarget < 0 ) ? moved : nullptr;
+
+	const ObjectID key = orderPageKey();
+	if( key != INVALID_ID && m_orderPageObject == key )
+	{
+		for( Int i = 0; i < MAX_COMMANDS_PER_SET; ++i )
+			if( m_commandWindows[ i ] )
+				m_commandWindows[ i ]->winHide( TRUE );
+
+		const CommandButton *pageTwo[ 5 ];
+		Int pageTwoCount = 0;
+		if( overflow != nullptr )
+			pageTwo[ pageTwoCount++ ] = overflow;
+		for( Int b = 0; b < count; ++b )
+			pageTwo[ pageTwoCount++ ] = wanted[ b ];
+
+		Int slot = 0;
+		for( Int b = 0; b < pageTwoCount && slot < PAGE_SLOT; ++b, ++slot )
+		{
+			GameWindow *win = m_commandWindows[ slot ];
+			if( win == nullptr )
+				continue;
+			win->winHide( FALSE );
+			win->winEnable( TRUE );
+			setControlCommand( win, pageTwo[ b ] );
+		}
+
+		pageWin->winHide( FALSE );
+		pageWin->winEnable( TRUE );
+		setControlCommand( pageWin, m_touchBuilderBackButton );
+		return;
+	}
+	m_orderPageObject = INVALID_ID;
+
+	if( moveTarget >= 0 )
+	{
+		GameWindow *win = m_commandWindows[ moveTarget ];
+		win->winHide( FALSE );
+		win->winEnable( TRUE );
+		setControlCommand( win, moved );
+		if( commandSet == nullptr )
+			m_commonCommands[ moveTarget ] = moved;
+	}
+
+	pageWin->winHide( FALSE );
+	pageWin->winEnable( TRUE );
+	setControlCommand( pageWin, m_touchBuilderMoreButton );
+	if( commandSet == nullptr )
+		m_commonCommands[ PAGE_SLOT ] = m_touchBuilderMoreButton;
+}
+
+//-------------------------------------------------------------------------------------------------
+/** Flip the bar between its stock page and the order page. UI only. */
+//-------------------------------------------------------------------------------------------------
+void ControlBar::toggleOrderPage()
+{
+	const ObjectID key = orderPageKey();
+	m_orderPageObject = ( key != INVALID_ID && m_orderPageObject != key ) ? key : INVALID_ID;
+	markUIDirty();
+}
 //-------------------------------------------------------------------------------------------------
 /** reset transport data */
 //-------------------------------------------------------------------------------------------------
@@ -1019,6 +1324,17 @@ CommandAvailability ControlBar::getCommandAvailability( const CommandButton *com
 		else
 			obj = nullptr;
 	}
+
+	if( command == m_touchForceAttackButton && command != nullptr )
+		return ( TheInGameUI && TheInGameUI->isInForceAttackMode() ) ? COMMAND_ACTIVE : COMMAND_AVAILABLE;
+	if( command == m_touchWaypointButton && command != nullptr )
+		return ( TheInGameUI && TheInGameUI->isInWaypointMode() ) ? COMMAND_ACTIVE : COMMAND_AVAILABLE;
+	if( command != nullptr && ( command == m_touchBuilderMoreButton || command == m_touchBuilderBackButton ) )
+		return COMMAND_AVAILABLE;
+	if( command == m_touchScatterButton && command != nullptr )
+		return COMMAND_AVAILABLE;
+	if( command == m_touchFormationButton && command != nullptr )
+		return isSelectionInFormation() ? COMMAND_ACTIVE : COMMAND_AVAILABLE;
 
 	//If we modify the button (like a gadget clock overlay), then sometimes we may wish to apply it to a specific different button.
 	//But if we don't specify anything (default), then make them the same.

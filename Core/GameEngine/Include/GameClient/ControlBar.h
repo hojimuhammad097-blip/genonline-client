@@ -217,6 +217,11 @@ enum GUICommandType CPP_11(: Int)
 
 	GUI_COMMAND_SELECT_ALL_UNITS_OF_TYPE,
 
+	GUI_COMMAND_GX_FORCE_ATTACK,
+	GUI_COMMAND_GX_BUILDER_PAGE,
+	GUI_COMMAND_GX_SCATTER,
+	GUI_COMMAND_GX_FORMATION,
+
 	// add more commands here, don't forget to update the string command list below too ...
 
 	GUI_COMMAND_NUM_COMMANDS
@@ -270,6 +275,10 @@ static const char *const TheGuiCommandNames[] =
 	"SPECIAL_POWER_CONSTRUCT",
 	"SPECIAL_POWER_CONSTRUCT_FROM_SHORTCUT",
 	"SELECT_ALL_UNITS_OF_TYPE",
+	"GX_FORCE_ATTACK",
+	"GX_BUILDER_PAGE",
+	"GX_SCATTER",
+	"GX_FORMATION",
 
 	nullptr
 };
@@ -368,6 +377,9 @@ public:
 
 	// bleah. shouldn't be const, but is. sue me. (srj)
 	void setFlashCount(Int c) const { m_flashCount = c; }
+
+	void initTouchModeButton( GUICommandType command, const char *textLabel,
+														const char *descriptionLabel, const char *buttonImageName );
 
 	// only for ControlBar!
 	void friend_addToList(CommandButton** list) {	m_next = *list;	*list = this; }
@@ -983,6 +995,18 @@ protected:
 	// GenOnline @feature arcticdolphin 24/12/2026 Touch hold point, hit-tested each frame so widget rebuilds cannot invalidate it.
 	Bool m_touchHoldActive;
 	ICoord2D m_touchHoldPoint;
+	const CommandButton *m_touchForceAttackButton;
+	const CommandButton *m_touchWaypointButton;
+	const CommandButton *m_touchScatterButton;
+	const CommandButton *m_touchFormationButton;
+	const CommandButton *m_touchBuilderMoreButton;
+	const CommandButton *m_touchBuilderBackButton;
+	ObjectID m_orderPageObject;
+	void initTouchModeButtons();
+	Int collectTouchOrderButtons( const CommandButton *out[], Int maxCount ) const;
+	Bool isSelectionInFormation() const;
+	void addTouchOrderButtons( const CommandSet *commandSet );
+	void toggleOrderPage();
 public:
 	void showBuildTooltipLayout( GameWindow *cmdButton );
 	void hideBuildTooltipLayout();

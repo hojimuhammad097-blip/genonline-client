@@ -890,6 +890,13 @@ ControlBar::ControlBar()
 	m_showBuildToolTipLayout = FALSE;
 	m_touchHoldActive = FALSE;
 	m_touchHoldPoint.x = m_touchHoldPoint.y = 0;
+	m_touchForceAttackButton = nullptr;
+	m_touchWaypointButton = nullptr;
+	m_touchScatterButton = nullptr;
+	m_touchFormationButton = nullptr;
+	m_touchBuilderMoreButton = nullptr;
+	m_touchBuilderBackButton = nullptr;
+	m_orderPageObject = INVALID_ID;
 
 	m_animateDownWin1Pos.x = m_animateDownWin1Pos.y = 0;
 	m_animateDownWin1Size.x = m_animateDownWin1Size.y = 0;
@@ -1075,6 +1082,7 @@ void ControlBar::init()
 
 	// post process step after loading the command buttons and command sets
 	postProcessCommands();
+	initTouchModeButtons();
 
 	// Init the scheme manager, this will call its own INI init function.
 	m_controlBarSchemeManager = NEW ControlBarSchemeManager;
@@ -2420,6 +2428,7 @@ void ControlBar::switchToContext( ControlBarContext context, Drawable *draw )
 
 			// fill the specific UI info
 			populateMultiSelect();
+			addTouchOrderButtons( nullptr );
 
 			break;
 
@@ -2593,6 +2602,102 @@ void CommandButton::cacheButtonImage()
 		DEBUG_ASSERTCRASH( m_buttonImage, ("CommandButton: %s is looking for button image %s but can't find it. Skipping...", m_name.str(), m_buttonImageName.str() ) );
 		m_buttonImageName.clear();	// we're done with this, so nuke it
 	}
+}
+
+//-------------------------------------------------------------------------------------------------
+void CommandButton::initTouchModeButton( GUICommandType command, const char *textLabel,
+																				 const char *descriptionLabel, const char *buttonImageName )
+{
+	m_command = command;
+	m_options = CHECK_LIKE | OK_FOR_MULTI_SELECT;
+	m_textLabel = textLabel;
+	m_descriptionLabel = descriptionLabel;
+	m_buttonImageName = buttonImageName;
+	m_commandButtonBorder = COMMAND_BUTTON_BORDER_ACTION;
+	cacheButtonImage();
+}
+
+//-------------------------------------------------------------------------------------------------
+void ControlBar::initTouchModeButtons()
+{
+#if defined(__ANDROID__) || (defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
+	CommandButton *forceAttack = newCommandButton( "GX_Command_TouchForceAttack" );
+	const char *forceAttackImage = "SCCAttack";
+#if !RTS_ZEROHOUR
+	{
+		const Image *art = TheMappedImageCollection ? TheMappedImageCollection->findImageByName( "SCCAttack" ) : nullptr;
+		Bool found = FALSE;
+		if( art != nullptr && TheFileSystem != nullptr )
+		{
+			AsciiString texture;
+			texture.format( "Art\\Textures\\%s", art->getFilename().str() );
+			found = TheFileSystem->doesFileExist( texture.str() );
+			if( !found && texture.getLength() > 4 )
+			{
+				AsciiString dds = texture;
+				dds.truncateBy( 4 );
+				dds.concat( ".dds" );
+				found = TheFileSystem->doesFileExist( dds.str() );
+			}
+		}
+		if( !found )
+			forceAttackImage = "GXForceAttack";
+	}
+#endif
+	forceAttack->initTouchModeButton( GUI_COMMAND_GX_FORCE_ATTACK,
+																		"GX:ForceAttack", "GX:ToolTipForceAttack", forceAttackImage );
+	m_touchForceAttackButton = forceAttack;
+
+	CommandButton *waypoints = newCommandButton( "GX_Command_TouchWaypoints" );
+	waypoints->initTouchModeButton( GUI_COMMAND_WAYPOINTS,
+																	"CONTROLBAR:Waypoints", "CONTROLBAR:ToolTipWayPoints", "SSRally" );
+	m_touchWaypointButton = waypoints;
+
+	if( m_touchForceAttackButton->getButtonImage() == nullptr )
+	{
+		fprintf(stderr, "[touchmodes] %s image missing; no force-attack button\n", forceAttackImage);
+		m_touchForceAttackButton = nullptr;
+	}
+	if( m_touchWaypointButton->getButtonImage() == nullptr )
+	{
+		fprintf(stderr, "[touchmodes] SSRally image missing; no waypoint button\n");
+		m_touchWaypointButton = nullptr;
+	}
+
+	CommandButton *scatter = newCommandButton( "GX_Command_TouchScatter" );
+	scatter->initTouchModeButton( GUI_COMMAND_GX_SCATTER, "GX:Scatter", "GX:ToolTipScatter", "GXScatter" );
+	if( scatter->getButtonImage() != nullptr )
+		m_touchScatterButton = scatter;
+	else
+		fprintf(stderr, "[touchmodes] GXScatter image missing; no scatter button\n");
+
+	CommandButton *formation = newCommandButton( "GX_Command_TouchFormation" );
+	formation->initTouchModeButton( GUI_COMMAND_GX_FORMATION, "GX:Formation", "GX:ToolTipFormation", "GXFormation" );
+	if( formation->getButtonImage() != nullptr )
+		m_touchFormationButton = formation;
+	else
+		fprintf(stderr, "[touchmodes] GXFormation image missing; no formation button\n");
+
+	const char *moreImage = TheMappedImageCollection && TheMappedImageCollection->findImageByName( "GXBuilderPageMore" )
+		? "GXBuilderPageMore" : "SUFakeToggle";
+	const char *backImage = TheMappedImageCollection && TheMappedImageCollection->findImageByName( "GXBuilderPageBack" )
+		? "GXBuilderPageBack" : "SUFakeToggle";
+	CommandButton *builderMore = newCommandButton( "GX_Command_TouchBuilderPageMore" );
+	builderMore->initTouchModeButton( GUI_COMMAND_GX_BUILDER_PAGE,
+																	 "GX:BuilderPageMore", "GX:ToolTipBuilderPageMore", moreImage );
+	CommandButton *builderBack = newCommandButton( "GX_Command_TouchBuilderPageBack" );
+	builderBack->initTouchModeButton( GUI_COMMAND_GX_BUILDER_PAGE,
+																	 "GX:BuilderPageBack", "GX:ToolTipBuilderPageBack", backImage );
+	if( builderMore->getButtonImage() != nullptr && builderBack->getButtonImage() != nullptr )
+	{
+		m_touchBuilderMoreButton = builderMore;
+		m_touchBuilderBackButton = builderBack;
+	}
+	else
+	{
+		fprintf(stderr, "[touchmodes] builder page arrow images missing; no builder pages\n");
+	}
+#endif
 }
 
 //-------------------------------------------------------------------------------------------------

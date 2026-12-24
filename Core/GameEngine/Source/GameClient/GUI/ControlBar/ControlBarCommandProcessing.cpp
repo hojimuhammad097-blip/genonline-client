@@ -664,7 +664,46 @@ CBCommandStatus ControlBar::processCommandUI( GameWindow *control,
 
 		//---------------------------------------------------------------------------------------------
 		case GUI_COMMAND_WAYPOINTS:
+		{
+			if( commandButton != m_touchWaypointButton )
+				break;
+			const Bool enable = !TheInGameUI->isInWaypointMode();
+			TheInGameUI->setWaypointMode( enable );
+			if( enable )
+				TheInGameUI->setForceAttackMode( FALSE );
 			break;
+		}
+
+		//---------------------------------------------------------------------------------------------
+		case GUI_COMMAND_GX_FORCE_ATTACK:
+		{
+			const Bool enable = !TheInGameUI->isInForceAttackMode();
+			TheInGameUI->setForceAttackMode( enable );
+			if( enable )
+				TheInGameUI->setWaypointMode( FALSE );
+			break;
+		}
+
+		//---------------------------------------------------------------------------------------------
+		case GUI_COMMAND_GX_BUILDER_PAGE:
+		{
+			toggleOrderPage();
+			break;
+		}
+
+		//---------------------------------------------------------------------------------------------
+		case GUI_COMMAND_GX_SCATTER:
+		{
+			TheMessageStream->appendMessage( GameMessage::MSG_DO_SCATTER );
+			break;
+		}
+
+		//---------------------------------------------------------------------------------------------
+		case GUI_COMMAND_GX_FORMATION:
+		{
+			TheMessageStream->appendMessage( GameMessage::MSG_CREATE_FORMATION );
+			break;
+		}
 
 		//-------------------------------------------------------------------------------------------------
 		case GUI_COMMAND_EXIT_CONTAINER:
