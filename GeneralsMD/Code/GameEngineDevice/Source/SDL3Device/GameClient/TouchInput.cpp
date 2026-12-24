@@ -236,8 +236,7 @@ namespace TouchInput
 		// taps stopped synthesizing that button, the only way to reach that branch was gone.
 		// Handled here instead, before anything else: while a movie is up, the only thing a
 		// tap anywhere can mean is "skip it".
-		if (TheDisplay != nullptr && TheDisplay->isMoviePlaying() &&
-				TheGlobalData != nullptr && TheGlobalData->m_allowExitOutOfMovies)
+		if (TheDisplay != nullptr && TheDisplay->isMoviePlaying())
 		{
 			TheDisplay->stopMovie();
 			return TRUE;

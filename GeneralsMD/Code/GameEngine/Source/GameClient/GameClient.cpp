@@ -1073,6 +1073,19 @@ GameMessage::Type GameClient::evaluateContextCommand( Drawable *draw,
 
 }
 
+// GenOnline @feature arcticdolphin 24/12/2026 Expose force-attack evaluation to native touch aiming.
+GameMessage::Type GameClient::evaluateForceAttack( Drawable *draw,
+																									 const Coord3D *pos,
+																									 CommandTranslator::CommandEvaluateType cmdType )
+{
+
+	if( m_commandTranslator )
+		return m_commandTranslator->evaluateForceAttack( draw, pos, cmdType );
+	else
+		return GameMessage::MSG_INVALID;
+
+}
+
 //-------------------------------------------------------------------------------------------------
 /** Get the ray effect data for a drawable */
 void GameClient::getRayEffectData( Drawable *draw, RayEffectData *effectData )

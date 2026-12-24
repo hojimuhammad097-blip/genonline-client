@@ -111,6 +111,9 @@ public:
 	virtual GameMessage::Type evaluateContextCommand( Drawable *draw,
 																										const Coord3D *pos,
 																										CommandTranslator::CommandEvaluateType cmdType );
+	virtual GameMessage::Type evaluateForceAttack( Drawable *draw,
+																									 const Coord3D *pos,
+																									 CommandTranslator::CommandEvaluateType cmdType );
 	void addTextBearingDrawable( Drawable *tbd );
 	void flushTextBearingDrawables();
 	void updateFakeDrawables();

@@ -836,7 +836,6 @@ void handleTouchEvent(SDL_Window *window, const SDL_Event &event)
 	}
 }
 }
-}
 #endif
 
 #if defined(GENONLINE)
