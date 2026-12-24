@@ -671,13 +671,12 @@ static std::string getExecutableFolder()
 	const std::string folder = std::string(path) + "/";
 #elif defined(__ANDROID__)
 	// GenOnline @feature arcticdolphin 24/12/2026 The Android launcher installs the baseline pack in the app files folder.
-	const char* folder = getenv("GENONLINE_ANDROID_FOLDER");
-	if (folder == nullptr || folder[0] == '\0')
+	const char* env = getenv("GENONLINE_ANDROID_FOLDER");
+	if (env == nullptr || env[0] == '\0')
 		return std::string();
-	std::string result(folder);
-	if (result.back() != '/')
-		result += '/';
-	return result;
+	std::string folder(env);
+	if (folder.back() != '/')
+		folder += '/';
 #elif !defined(_WIN32)
 	char path[PATH_MAX];
 	const ssize_t length = readlink("/proc/self/exe", path, sizeof(path) - 1);
