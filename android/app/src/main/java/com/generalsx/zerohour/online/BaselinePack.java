@@ -61,6 +61,33 @@ final class BaselinePack {
         return installed;
     }
 
+    static File installedFile(Context context) {
+        File folder = new File(context.getFilesDir(), ASSET_FOLDER);
+        String stamp = readMarker(folder);
+        int separator = stamp.indexOf(':');
+        String name = separator > 0 ? stamp.substring(0, separator) : stamp;
+        if (!name.isEmpty()) {
+            File packed = new File(folder, name);
+            if (packed.isFile() && packed.length() > 0) {
+                return packed;
+            }
+        }
+        File[] files = folder.listFiles();
+        if (files == null) {
+            return null;
+        }
+        File newest = null;
+        for (File file : files) {
+            if (!file.isFile() || !file.getName().startsWith(PREFIX) || !file.getName().endsWith(SUFFIX)) {
+                continue;
+            }
+            if (newest == null || file.lastModified() > newest.lastModified()) {
+                newest = file;
+            }
+        }
+        return newest;
+    }
+
     private static boolean copyAsset(AssetManager assets, String asset, File target) {
         File folder = target.getParentFile();
         if (folder == null || (!folder.isDirectory() && !folder.mkdirs())) {

@@ -35,6 +35,14 @@ public class GameActivity extends SDLActivity {
             return;
         }
         DiagnosticLog.log("GameActivity baseline pack=" + BaselinePack.install(this));
+        String dataError = CommunityData.configureExisting(this);
+        if (dataError != null) {
+            DiagnosticLog.log("GameActivity online data missing: " + dataError);
+            Toast.makeText(this, dataError, Toast.LENGTH_LONG).show();
+            startActivity(new Intent(this, SetupActivity.class));
+            finish();
+            return;
+        }
         TrustBundle.install(this);
         DiagnosticLog.log("GameActivity calling SDLActivity.onCreate");
         super.onCreate(savedInstanceState);

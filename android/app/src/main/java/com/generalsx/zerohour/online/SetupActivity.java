@@ -2,6 +2,9 @@ package com.generalsx.zerohour.online;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.ProgressDialog;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -24,6 +27,7 @@ public class SetupActivity extends Activity {
 
     private String pendingMode;
     private boolean awaitingStorage;
+    private boolean preparing;
     private TextView summary;
     private TextView paths;
     private Button playButton;
@@ -87,7 +91,7 @@ public class SetupActivity extends Activity {
         root.addView(playButton, playParams);
 
         TextView help = new TextView(this);
-        help.setText("Your own Zero Hour game files are required. The launcher accepts a folder containing INIZH.big and INI.big, or a Zero Hour folder with a separate base Generals folder containing INI.big. Game data is never downloaded or bundled by this app.");
+        help.setText("Your own Zero Hour game files are required. The launcher accepts a folder containing INIZH.big and INI.big, or a Zero Hour folder with a separate base Generals folder containing INI.big. Online community data is downloaded or copied from an earlier install on first play.");
         help.setTextSize(14);
         help.setTextColor(0xFF4A534A);
         help.setPadding(0, dp(24), 0, dp(12));
@@ -193,6 +197,9 @@ public class SetupActivity extends Activity {
     }
 
     private void startGame() {
+        if (preparing) {
+            return;
+        }
         DiagnosticLog.log("startGame ready=" + GameFolder.isReady(this));
         if (!GameFolder.isReady(this)) {
             Toast.makeText(this, "Select a valid game folder first", Toast.LENGTH_LONG).show();
@@ -203,8 +210,40 @@ public class SetupActivity extends Activity {
             Toast.makeText(this, "Could not save the game folder", Toast.LENGTH_LONG).show();
             return;
         }
-        DiagnosticLog.log("starting GameActivity");
-        startActivity(new Intent(this, GameActivity.class));
+        preparing = true;
+        playButton.setEnabled(false);
+        ProgressDialog dialog = new ProgressDialog(this);
+        dialog.setTitle("Generals Online");
+        dialog.setMessage("Preparing online data...");
+        dialog.setCancelable(false);
+        dialog.show();
+        Context appContext = getApplicationContext();
+        new Thread(() -> {
+            String error = CommunityData.prepare(appContext, status -> runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed() && dialog.isShowing()) {
+                    dialog.setMessage(status);
+                }
+            }));
+            runOnUiThread(() -> {
+                preparing = false;
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                dialog.dismiss();
+                if (error != null) {
+                    DiagnosticLog.log("online data prepare failed: " + error);
+                    playButton.setEnabled(GameFolder.isReady(this));
+                    new AlertDialog.Builder(this)
+                            .setTitle("Generals Online")
+                            .setMessage(error)
+                            .setPositiveButton(android.R.string.ok, null)
+                            .show();
+                    return;
+                }
+                DiagnosticLog.log("starting GameActivity");
+                startActivity(new Intent(this, GameActivity.class));
+            });
+        }, "online-data").start();
     }
 
     private void refresh() {
@@ -226,8 +265,9 @@ public class SetupActivity extends Activity {
         text.append("\nBase Generals: ").append(base == null ? "Not found" : base);
         text.append("\nFile access: ").append(GameFolder.hasStorageAccess(this) ? "Granted" : "Not granted");
         paths.setText(text.toString());
-        playButton.setEnabled(ready);
-        playButton.setAlpha(ready ? 1f : 0.45f);
+        boolean canPlay = ready && !preparing;
+        playButton.setEnabled(canPlay);
+        playButton.setAlpha(canPlay ? 1f : 0.45f);
         DiagnosticLog.log("refresh game=" + game + " base=" + base + " ready=" + ready
                 + " access=" + GameFolder.hasStorageAccess(this));
     }
