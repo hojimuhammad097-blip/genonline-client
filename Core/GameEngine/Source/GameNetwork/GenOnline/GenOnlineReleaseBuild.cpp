@@ -79,6 +79,54 @@ static uint32_t ReleaseExeCRC(uint32_t executableCRC)
 	crc = AddFileToCRC(crc, "Data\\Scripts\\MultiplayerScripts.scb");
 	return crc;
 }
+
+// The executable CRC of GeneralsOnlineZH_60.exe from the current live Windows release (manifest 100126_QFE6A).
+// The service normally names this CRC, but when it has no release build entry the game folder's own copy or
+// this release can stand in, so a non-Windows build reports the same exe CRC as the Windows players.
+static const uint32_t kKnownWindowsReleaseExecutableCRC = 0x808CB29E;
+
+static bool ComputeLocalWindowsExecutableCRC(uint32_t& executableCRC)
+{
+	if (TheFileSystem == nullptr)
+	{
+		return false;
+	}
+	File* file = TheFileSystem->openFile("GeneralsOnlineZH_60.exe", File::READ | File::BINARY);
+	if (file == nullptr)
+	{
+		return false;
+	}
+	uint32_t crc = 0;
+	std::vector<uint8_t> block(65536);
+	Int read = 0;
+	while ((read = file->read(block.data(), static_cast<Int>(block.size()))) > 0)
+	{
+		crc = AddToCRC(crc, block.data(), static_cast<size_t>(read));
+	}
+	file->close();
+	executableCRC = crc;
+	return true;
+}
+
+static void ApplyWindowsReleaseFallback(int statusCode)
+{
+	if (s_bApplied)
+	{
+		return;
+	}
+	uint32_t executableCRC = kKnownWindowsReleaseExecutableCRC;
+	const char* source = "the known 100126_QFE6A Windows release";
+	if (ComputeLocalWindowsExecutableCRC(executableCRC))
+	{
+		source = "the game folder's GeneralsOnlineZH_60.exe";
+	}
+	const uint32_t ownCRC = TheGlobalData->m_exeCRC;
+	TheWritableGlobalData->m_exeCRC = ReleaseExeCRC(executableCRC);
+	s_bApplied = true;
+	NetworkLog(ELogVerbosity::LOG_RELEASE,
+		"[AUTH]: The service named no release build (status %d); using the exe CRC %08X from %s instead of %08X",
+		statusCode, TheGlobalData->m_exeCRC, source, ownCRC);
+}
 #endif
 
 void GenOnlineReleaseBuild::ApplyOnce(const std::string& origin, std::function<void()> next)
@@ -110,11 +158,12 @@ void GenOnlineReleaseBuild::ApplyOnce(const std::string& origin, std::function<v
 				catch (const std::exception&)
 				{
 					NetworkLog(ELogVerbosity::LOG_RELEASE, "[AUTH]: Malformed release build response");
+					ApplyWindowsReleaseFallback(statusCode);
 				}
 			}
-			else if (!s_bApplied)
+			else
 			{
-				NetworkLog(ELogVerbosity::LOG_RELEASE, "[AUTH]: The service named no release build (status %d), keeping the exe CRC %08X", statusCode, TheGlobalData->m_exeCRC);
+				ApplyWindowsReleaseFallback(statusCode);
 			}
 			next();
 		}, nullptr, 10000);
