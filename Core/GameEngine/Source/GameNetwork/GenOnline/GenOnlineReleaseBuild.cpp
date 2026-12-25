@@ -80,32 +80,38 @@ static uint32_t ReleaseExeCRC(uint32_t executableCRC)
 	return crc;
 }
 
-// The executable CRC of GeneralsOnlineZH_60.exe from the current live Windows release (manifest 100126_QFE6A).
+// The executable CRC of genonline_zerohour.exe from the current live Windows release (2026.12.5).
 // The service normally names this CRC, but when it has no release build entry the game folder's own copy or
 // this release can stand in, so a non-Windows build reports the same exe CRC as the Windows players.
-static const uint32_t kKnownWindowsReleaseExecutableCRC = 0x808CB29E;
+static const uint32_t kKnownWindowsReleaseExecutableCRC = 0xA8E0B4F6;
 
-static bool ComputeLocalWindowsExecutableCRC(uint32_t& executableCRC)
+static bool ComputeLocalWindowsExecutableCRC(uint32_t& executableCRC, const char*& source)
 {
 	if (TheFileSystem == nullptr)
 	{
 		return false;
 	}
-	File* file = TheFileSystem->openFile("GeneralsOnlineZH_60.exe", File::READ | File::BINARY);
-	if (file == nullptr)
+	static const char* const s_candidates[] = { "genonline_zerohour.exe", "GeneralsOnlineZH_60.exe" };
+	for (const char* candidate : s_candidates)
 	{
-		return false;
+		File* file = TheFileSystem->openFile(candidate, File::READ | File::BINARY);
+		if (file == nullptr)
+		{
+			continue;
+		}
+		uint32_t crc = 0;
+		std::vector<uint8_t> block(65536);
+		Int read = 0;
+		while ((read = file->read(block.data(), static_cast<Int>(block.size()))) > 0)
+		{
+			crc = AddToCRC(crc, block.data(), static_cast<size_t>(read));
+		}
+		file->close();
+		executableCRC = crc;
+		source = candidate;
+		return true;
 	}
-	uint32_t crc = 0;
-	std::vector<uint8_t> block(65536);
-	Int read = 0;
-	while ((read = file->read(block.data(), static_cast<Int>(block.size()))) > 0)
-	{
-		crc = AddToCRC(crc, block.data(), static_cast<size_t>(read));
-	}
-	file->close();
-	executableCRC = crc;
-	return true;
+	return false;
 }
 
 static void ApplyWindowsReleaseFallback(int statusCode)
@@ -115,10 +121,10 @@ static void ApplyWindowsReleaseFallback(int statusCode)
 		return;
 	}
 	uint32_t executableCRC = kKnownWindowsReleaseExecutableCRC;
-	const char* source = "the known 100126_QFE6A Windows release";
-	if (ComputeLocalWindowsExecutableCRC(executableCRC))
+	const char* source = "the known 2026.12.5 Windows release";
+	if (ComputeLocalWindowsExecutableCRC(executableCRC, source))
 	{
-		source = "the game folder's GeneralsOnlineZH_60.exe";
+		source = "the game folder's release executable";
 	}
 	const uint32_t ownCRC = TheGlobalData->m_exeCRC;
 	TheWritableGlobalData->m_exeCRC = ReleaseExeCRC(executableCRC);
