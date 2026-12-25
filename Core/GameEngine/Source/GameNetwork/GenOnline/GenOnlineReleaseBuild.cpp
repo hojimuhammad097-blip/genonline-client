@@ -91,27 +91,22 @@ static bool ComputeLocalWindowsExecutableCRC(uint32_t& executableCRC, const char
 	{
 		return false;
 	}
-	static const char* const s_candidates[] = { "genonline_zerohour.exe", "GeneralsOnlineZH_60.exe" };
-	for (const char* candidate : s_candidates)
+	File* file = TheFileSystem->openFile("genonline_zerohour.exe", File::READ | File::BINARY);
+	if (file == nullptr)
 	{
-		File* file = TheFileSystem->openFile(candidate, File::READ | File::BINARY);
-		if (file == nullptr)
-		{
-			continue;
-		}
-		uint32_t crc = 0;
-		std::vector<uint8_t> block(65536);
-		Int read = 0;
-		while ((read = file->read(block.data(), static_cast<Int>(block.size()))) > 0)
-		{
-			crc = AddToCRC(crc, block.data(), static_cast<size_t>(read));
-		}
-		file->close();
-		executableCRC = crc;
-		source = candidate;
-		return true;
+		return false;
 	}
-	return false;
+	uint32_t crc = 0;
+	std::vector<uint8_t> block(65536);
+	Int read = 0;
+	while ((read = file->read(block.data(), static_cast<Int>(block.size()))) > 0)
+	{
+		crc = AddToCRC(crc, block.data(), static_cast<size_t>(read));
+	}
+	file->close();
+	executableCRC = crc;
+	source = "the game folder's genonline_zerohour.exe";
+	return true;
 }
 
 static void ApplyWindowsReleaseFallback(int statusCode)
@@ -122,10 +117,7 @@ static void ApplyWindowsReleaseFallback(int statusCode)
 	}
 	uint32_t executableCRC = kKnownWindowsReleaseExecutableCRC;
 	const char* source = "the known 2026.12.5 Windows release";
-	if (ComputeLocalWindowsExecutableCRC(executableCRC, source))
-	{
-		source = "the game folder's release executable";
-	}
+	ComputeLocalWindowsExecutableCRC(executableCRC, source);
 	const uint32_t ownCRC = TheGlobalData->m_exeCRC;
 	TheWritableGlobalData->m_exeCRC = ReleaseExeCRC(executableCRC);
 	s_bApplied = true;
